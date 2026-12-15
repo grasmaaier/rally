@@ -93,8 +93,8 @@ export const stampsTool: ToolDef = {
   ],
   presets: [
     { name: 'Bloem in 3 kleuren', values: { design: 'bloem', size: 50, colorMode: 'layers', trap: 0.2, handle: 'knob', jig: 'frame' } },
-    { name: 'Monogram (één kleur)', values: { design: 'monogram', text: 'JV', font: 'bundled:playfair-display', size: 40, colorMode: 'single', handle: 'knob', jig: 'none', margin: 3 } },
-    { name: 'Lauwerkrans met naam', values: { design: 'krans', size: 45, text: 'Ex libris', textH: 5, font: 'bundled:cinzel', colorMode: 'single', handle: 'grip', jig: 'none' } },
+    { name: 'Monogram (één kleur)', values: { design: 'monogram', text: 'JV', font: 'bundled:cinzel', size: 40, colorMode: 'single', handle: 'knob', jig: 'none', margin: 3 } },
+    { name: 'Lauwerkrans met naam', values: { design: 'krans', size: 45, text: 'Ex libris', textH: 5, font: 'bundled:montserrat', colorMode: 'single', handle: 'grip', jig: 'none' } },
     { name: 'Bloem met TPU-plaat', values: { design: 'bloem', size: 60, colorMode: 'layers', face: 'tpu', handle: 'grip', jig: 'corner', regMarks: true } },
     { name: 'Tekststempel', values: { design: 'tekst', text: 'Goed gedaan!', textH: 9, font: 'bundled:fredoka', colorMode: 'single', handle: 'grip', jig: 'none', margin: 3 } },
   ],
@@ -138,8 +138,8 @@ function pegShape(M: ManifoldToplevel, sx: number, sy: number, grow: number): Cr
 
 /**
  * A handle printed upside down: its top on the bed, narrowing at 45° to a
- * waist, widening at 45° to the foot, peg on top. Built from convex hulls of
- * the footprint inset at each level.
+ * waist, widening at 45° to the foot, peg on top. A knob is turned (revolved);
+ * a grip is made of convex hulls of its footprint inset at each level.
  */
 function buildHandle(M: ManifoldToplevel, kind: 'knob' | 'grip', fw: number, fd: number, height: number, peg: { sx: number; sy: number; h: number }): HandleSpec {
   const round = kind === 'knob';
@@ -278,7 +278,8 @@ function buildStamps(p: Params, { M, printer, assets }: Parameters<ToolDef['buil
     if (peg.sx + 2 > bw - 6 || peg.sy + 2 > bh - 6) throw new UserError('Het blok is te klein voor dit handvat: maak het ontwerp groter of kies "Geen".');
     const sock = pegShape(M, peg.sx, peg.sy, PEG_CLEAR).extrude(socketD + 0.01).translate([0, 0, -0.01]);
     const base = roundedRectPoints(peg.sx + 2 * PEG_CLEAR, peg.sy + 2 * PEG_CLEAR, 1.5 + PEG_CLEAR, 6);
-    const top = roundedRectPoints(Math.max(0.02, peg.sx - peg.sy + 0.02), 0.02, 0, 1);
+    // a ridge along the longer side: every roof face leans at (just over) 45°
+    const top = roundedRectPoints(Math.max(0.02, peg.sx - peg.sy + 0.02), Math.max(0.02, peg.sy - peg.sx + 0.02), 0, 1);
     const roofSolid = M.Manifold.hull([...base.map(([x, y]) => [x, y, socketD] as Vec3), ...top.map(([x, y]) => [x, y, socketD + roof] as Vec3)]);
     block = block.subtract(sock.add(roofSolid));
   }

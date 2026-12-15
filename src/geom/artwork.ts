@@ -311,10 +311,6 @@ function mergeColors(paths: { color: string; cs: CrossSection }[], knockout: boo
   return layers.filter((l) => l.cs.area() > 0.05);
 }
 
-function rotateCs(cs: CrossSection, deg: number) {
-  return deg ? cs.rotate(deg) : cs;
-}
-
 export interface BuildArtOptions {
   /** keep colours apart (one layer per colour); false = everything is one layer */
   multi: boolean;
@@ -370,7 +366,7 @@ export function buildArtwork(M: ManifoldToplevel, p: Params, assets: AssetStore,
     const cy = (b.y0 + b.y1) / 2;
     paths = sources.map((src) => ({
       color: src.color,
-      cs: rotateCs(keep(new M.CrossSection(src.polys.map((poly) => poly.map(([x, y]) => [(x - cx) * s, (y - cy) * s] as Vec2)), 'NonZero')), rot),
+      cs: keep(new M.CrossSection(src.polys.map((poly) => poly.map(([x, y]) => [(x - cx) * s, (y - cy) * s] as Vec2)), 'NonZero')),
     }));
   }
 
@@ -415,7 +411,8 @@ export function buildArtwork(M: ManifoldToplevel, p: Params, assets: AssetStore,
     warnings.push(`Het ontwerp heeft ${layers.length} kleuren; de kleinste zijn samengevoegd tot ${max} stempels.`);
     layers = layers.filter((l) => keepL.includes(l));
   }
-  // centre the whole artwork
+  // turn the whole artwork (text included), then centre it
+  if (rot) layers = layers.map((l) => ({ color: l.color, cs: l.cs.rotate(rot) }));
   let all = M.CrossSection.union(layers.map((l) => l.cs));
   const b = all.bounds();
   const c: Vec2 = [-(b.min[0] + b.max[0]) / 2, -(b.min[1] + b.max[1]) / 2];

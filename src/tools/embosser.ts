@@ -65,8 +65,8 @@ export const embosserTool: ToolDef = {
   ],
   presets: [
     { name: 'Lauwerkrans (platen)', values: { design: 'krans', size: 32, mode: 'plates' } },
-    { name: 'Monogram handtang', values: { design: 'monogram', text: 'AV', font: 'bundled:dm-serif-display', size: 32, mode: 'tang', depth: 0.7 } },
-    { name: 'Ex libris met tekst', values: { design: 'krans', size: 30, text: 'EX LIBRIS', textH: 5, font: 'bundled:montserrat', mode: 'plates', margin: 5 } },
+    { name: 'Monogram handtang', values: { design: 'monogram', text: 'AV', font: 'bundled:pacifico', size: 32, mode: 'tang', depth: 0.7 } },
+    { name: 'Ex libris met tekst', values: { design: 'krans', size: 36, text: 'EX LIBRIS', textH: 7, font: 'bundled:righteous', mode: 'plates', margin: 5 } },
     { name: 'Bloem op karton', values: { design: 'bloem', size: 40, mode: 'plates', depth: 1.1, paper: 0.35, plateT: 5 } },
     { name: 'Eigen SVG handtang', values: { design: 'svg', size: 30, mode: 'tang' } },
   ],
