@@ -48,7 +48,7 @@ function overlaps(res: Built) {
   const solids: { label: string; m: Manifold }[] = [];
   res.scene.forEach((s, i) => {
     if (s.kind === 'part') solids.push({ label: `${res.parts[s.part].name}#${i}`, m: base[s.part].transform(s.matrix as unknown as Mat4) });
-    else if (s.material !== 'ghost') solids.push({ label: `${s.label ?? 'plank'}#${i}`, m: M.Manifold.cube(s.size).translate(s.position) });
+    else if (s.kind === 'box' && s.material !== 'ghost') solids.push({ label: `${s.label ?? 'plank'}#${i}`, m: M.Manifold.cube(s.size).translate(s.position) });
   });
   const out: string[] = [];
   for (let a = 0; a < solids.length; a++)

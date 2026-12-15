@@ -13,6 +13,8 @@ export interface PartLook {
   translucent?: boolean;
   /** Water-clear filament. */
   clear?: boolean;
+  /** Matte filament (no sheen). */
+  matte?: boolean;
 }
 
 interface Theme {
@@ -451,14 +453,16 @@ export class Viewer {
     }
   }
 
-  /** A see-through reference model (e.g. the uploaded object a cover or stand is made for). */
-  private addGhostMesh(data: { positions: Float32Array; indices: Uint32Array }, color: string) {
+  /** A see-through reference model (e.g. the uploaded object a cover or stand is made for), or an opaque display-only object. */
+  private addGhostMesh(data: { positions: Float32Array; indices: Uint32Array }, color: string, solid = false) {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
     geo.setIndex(new THREE.BufferAttribute(data.indices, 1));
     geo.computeVertexNormals();
     this.geoms.push(geo);
-    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.6, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide });
+    const mat = solid
+      ? new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0 })
+      : new THREE.MeshStandardMaterial({ color, roughness: 0.6, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide });
     this.content.add(new THREE.Mesh(geo, mat));
   }
 
@@ -505,7 +509,7 @@ export class Viewer {
         if (s.kind === 'part') {
           this.addPart(geoms[s.part], new THREE.Matrix4().fromArray(s.matrix), cy, s.part);
         } else if (s.kind === 'mesh') {
-          this.addGhostMesh(s.mesh, s.color);
+          this.addGhostMesh(s.mesh, s.color, s.material === 'solid');
         } else {
           const geo = new THREE.BoxGeometry(...s.size);
           this.geoms.push(geo);
@@ -661,7 +665,7 @@ export function applyLook(m: THREE.MeshPhysicalMaterial, look: PartLook, back: b
     m.opacity = see ? 0.75 : 1;
   } else {
     m.color.set(look.color);
-    m.roughness = see ? (look.clear ? 0.08 : 0.32) : 0.5;
+    m.roughness = see ? (look.clear ? 0.08 : 0.32) : look.matte ? 0.9 : 0.5;
     m.transmission = see ? (look.clear ? 0.95 : 0.65) : 0;
     m.thickness = see ? 1.2 : 0;
     m.ior = 1.5;
