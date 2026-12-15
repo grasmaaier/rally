@@ -364,13 +364,15 @@ function buildStamps(p: Params, { M, printer, assets }: Parameters<ToolDef['buil
   const stampH = (tpu ? blockT - TPU_POCKET + TPU_SHEET : blockT) + reliefH;
   // turned over about the y axis: the face down on the table, the back (and handle) up
   const flip = rotY(180);
+  // the stamps stand in a row behind the paper, ready to use
   const pitch = Math.max(bw, handle === 'knob' ? knobD : 0) + 10;
+  const rowY = paperH / 2 + 10 + Math.max(bh, handle === 'knob' ? knobD : 0) / 2;
   blockIdx.forEach((bi, i) => {
-    const x0 = paperW / 2 + 12 + pitch / 2 + i * pitch;
-    const up = mul(translation(x0, 0, stampH), flip);
+    const x0 = (i - (blockIdx.length - 1) / 2) * pitch;
+    const up = mul(translation(x0, rowY, stampH), flip);
     scene.push({ kind: 'part', part: bi, matrix: up });
-    if (tpu) scene.push({ kind: 'part', part: sheetIdx[i], matrix: mul(translation(x0, 0, stampH - (blockT - TPU_POCKET)), flip) });
-    if (handleIdx >= 0 && handleSpec) scene.push({ kind: 'part', part: handleIdx, matrix: mul(translation(x0, 0, stampH + handleSpec.footZ), flip) });
+    if (tpu) scene.push({ kind: 'part', part: sheetIdx[i], matrix: mul(translation(x0, rowY, stampH - (blockT - TPU_POCKET)), flip) });
+    if (handleIdx >= 0 && handleSpec) scene.push({ kind: 'part', part: handleIdx, matrix: mul(translation(x0, rowY, stampH + handleSpec.footZ), flip) });
   });
 
   // --- info

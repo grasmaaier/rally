@@ -150,6 +150,13 @@ export const coasterTool: ToolDef = {
   Noem in een maatfout de maat zoals `(180 × 85 × 110 mm)` of `(Ø200 × 8 mm)`: daar rekent het verkleinen mee.
   `tests/fit.presets.*.test.ts` controleert elk voorbeeld op elke printer.
 - **Taal**: alles wat de gebruiker ziet in het Nederlands; code en commentaar in het Engels.
+- **Geüploade SVG's** komen als `ShapeAsset` binnen (`ui/svg.ts` zet ze in de browser om naar polygonen).
+  `polygons` is alles wat gevuld is in één kleur, zoals altijd. `paths` bewaart daarnaast elk gevuld of
+  gestreept pad met zijn kleur (`#rrggbb`, ook uit `style`, klassen, groepen en `currentColor`) in
+  schildervolgorde, en `origin` hoe de tekening geschaald is. Oudere uploads hebben die velden niet: behandel ze
+  dan als één zwarte laag. `geom/artwork.ts` maakt daar lagen per kleur van (bovenliggende kleuren sparen uit,
+  wit is papier) en voegt voorbeeldtekeningen en tekst toe; zie Stempels en Droogstempel. Tests die een DOM
+  nodig hebben (zoals `tests/svg.test.ts`) zetten bovenaan `// @vitest-environment happy-dom`.
 - Onderdelen kunnen een `color`, `material` (filamentlijn uit `core/filaments.ts`), `purpose`
   (`'lamp'`, `'outdoor'`, `'flexible'`) en `estimate: 'vase'` meekrijgen; daar rekent de
   boodschappenlijst mee.

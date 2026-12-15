@@ -33,18 +33,19 @@ type P = [number, number];
 // ---------------------------------------------------------------------------
 // Ink colours offered for text and separate layer uploads
 
+// (matched to real filament colours, so a stamp block can be printed in its ink colour)
 export const INK_COLORS = [
   { value: '#1d1d1f', label: 'Zwart' },
-  { value: '#d62828', label: 'Rood' },
-  { value: '#e63971', label: 'Roze' },
-  { value: '#f77f00', label: 'Oranje' },
-  { value: '#f4c20d', label: 'Geel' },
-  { value: '#2a9d4b', label: 'Groen' },
-  { value: '#0fa3b1', label: 'Turquoise' },
-  { value: '#1d4ed8', label: 'Blauw' },
-  { value: '#7b2cbf', label: 'Paars' },
-  { value: '#7f4f24', label: 'Bruin' },
-];
+  { value: '#c12e1f', label: 'Rood' },
+  { value: '#f55a74', label: 'Roze' },
+  { value: '#ff6a13', label: 'Oranje' },
+  { value: '#fec600', label: 'Geel' },
+  { value: '#00ae42', label: 'Groen' },
+  { value: '#0086d6', label: 'Cyaan' },
+  { value: '#0056b8', label: 'Blauw' },
+  { value: '#5e43b7', label: 'Paars' },
+  { value: '#9d432c', label: 'Bruin' },
+]
 
 const COLOR_NAMES: [string, number, number, number][] = [
   ['zwart', 29, 29, 31],
@@ -56,6 +57,7 @@ const COLOR_NAMES: [string, number, number, number][] = [
   ['geel', 244, 194, 13],
   ['groen', 42, 157, 75],
   ['turquoise', 15, 163, 177],
+  ['cyaan', 0, 134, 214],
   ['blauw', 29, 78, 216],
   ['paars', 123, 44, 191],
   ['bruin', 127, 79, 36],
@@ -136,9 +138,9 @@ const SAMPLES: Record<string, () => ShapePathAsset[]> = {
       petals.push(ellipse(head[0] + 0.17 * Math.cos(r), head[1] + 0.17 * Math.sin(r), 0.14, 0.085, a));
     }
     return [
-      { color: '#2a9d4b', polygons: [rect(-0.028, -0.5, 0.028, 0.1), ellipse(-0.13, -0.24, 0.15, 0.06, -32), ellipse(0.13, -0.3, 0.15, 0.06, 32)] },
-      { color: '#e63971', polygons: petals },
-      { color: '#f4c20d', polygons: [ellipse(head[0], head[1], 0.1, 0.1)] },
+      { color: '#00ae42', polygons: [rect(-0.028, -0.5, 0.028, 0.1), ellipse(-0.13, -0.24, 0.15, 0.06, -32), ellipse(0.13, -0.3, 0.15, 0.06, 32)] },
+      { color: '#f55a74', polygons: petals },
+      { color: '#fec600', polygons: [ellipse(head[0], head[1], 0.1, 0.1)] },
     ];
   },
   // a laurel wreath around a star: one colour, good for embossing

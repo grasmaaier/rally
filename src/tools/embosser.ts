@@ -291,7 +291,7 @@ function buildTang(p: Params, { M, printer }: BuildContext, die: DieShape, desig
   const im = 2 + die.spread;
   const Fx = Math.max(16, b.max[0] - b.min[0] + 2 * im);
   const Fw = Math.max(16, b.max[1] - b.min[1] + 2 * im);
-  if (Fx > 60 || Fw > 60) throw new UserError(`Voor de handtang mag het ontwerp hoogstens ongeveer 50 mm groot zijn (nu ${Fx.toFixed(0)} × ${Fw.toFixed(0)} mm met rand). Kies losse platen of maak het kleiner.`);
+  if (Fx > 60 || Fw > 60) throw new UserError(`Voor de handtang mag het ontwerp hoogstens ongeveer 50 mm groot zijn (nu ${Math.max(Fx, Fw).toFixed(0)} mm met rand). Kies losse platen of maak het kleiner.`);
   const dd = 2.4; // dovetail depth
   const k = dd * Math.tan((30 * Math.PI) / 180);
   const tb = 4.2;
