@@ -453,14 +453,16 @@ export class Viewer {
     }
   }
 
-  /** A see-through reference model (e.g. the uploaded object a cover or stand is made for). */
-  private addGhostMesh(data: { positions: Float32Array; indices: Uint32Array }, color: string) {
+  /** A see-through reference model (e.g. the uploaded object a cover or stand is made for), or an opaque display-only object. */
+  private addGhostMesh(data: { positions: Float32Array; indices: Uint32Array }, color: string, solid = false) {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
     geo.setIndex(new THREE.BufferAttribute(data.indices, 1));
     geo.computeVertexNormals();
     this.geoms.push(geo);
-    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.6, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide });
+    const mat = solid
+      ? new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0 })
+      : new THREE.MeshStandardMaterial({ color, roughness: 0.6, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide });
     this.content.add(new THREE.Mesh(geo, mat));
   }
 
@@ -507,7 +509,7 @@ export class Viewer {
         if (s.kind === 'part') {
           this.addPart(geoms[s.part], new THREE.Matrix4().fromArray(s.matrix), cy, s.part);
         } else if (s.kind === 'mesh') {
-          this.addGhostMesh(s.mesh, s.color);
+          this.addGhostMesh(s.mesh, s.color, s.material === 'solid');
         } else {
           const geo = new THREE.BoxGeometry(...s.size);
           this.geoms.push(geo);

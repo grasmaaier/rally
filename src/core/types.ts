@@ -122,12 +122,28 @@ export interface PrinterProfile {
  */
 export type AssetRef = { kind: 'font' | 'shape' | 'mesh'; key: string };
 
+/** One painted path of an uploaded SVG, in the same normalised coordinates as `ShapeAsset.polygons`. */
+export interface ShapePathAsset {
+  /** Paint colour as '#rrggbb'. */
+  color: string;
+  /** Filled outline (CCW outer / CW holes; a stroke as overlapping CCW pieces): use the non-zero fill rule. */
+  polygons: [number, number][][];
+  /** The outline of a stroked line rather than a filled area. */
+  stroke?: boolean;
+}
+
 /** Outline polygons (y up, CCW outer / CW holes) normalised to fit a unit square around the origin. */
 export interface ShapeAsset {
   name: string;
   polygons: [number, number][][];
   /** width / height of the original drawing */
   aspect: number;
+  /**
+   * Every filled or stroked path with its colour, in paint order (later paths
+   * cover earlier ones). Absent in shapes uploaded before colours were kept:
+   * treat those as one black layer made of `polygons`.
+   */
+  paths?: ShapePathAsset[];
 }
 
 /** An uploaded 3D model: a triangle soup in millimetres (file units already applied when known). */
@@ -197,11 +213,14 @@ export type SceneItem =
       matrix: number[];
     }
   | {
-      /** A see-through reference object (e.g. an uploaded model), already in scene coordinates. */
+      /**
+       * A display-only object already in scene coordinates: 'ghost' = see-through
+       * reference (e.g. an uploaded model), 'solid' = opaque (e.g. ink on paper).
+       */
       kind: 'mesh';
       mesh: MeshData;
       color: string;
-      material: 'ghost';
+      material: 'ghost' | 'solid';
       label?: string;
     };
 

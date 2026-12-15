@@ -90,7 +90,7 @@ function checkAssembly(res: BuildResult) {
   const solids: { label: string; m: Manifold; printed: boolean }[] = [];
   for (const [i, s] of (res.scene ?? []).entries()) {
     if (s.kind === 'part') solids.push({ label: `${res.parts[s.part].name}#${i}`, m: parts[s.part].transform(s.matrix as unknown as Mat4), printed: true });
-    else if (s.material !== 'ghost') solids.push({ label: `${s.label ?? 'plank'}#${i}`, m: M.Manifold.cube(s.size).translate(s.position), printed: false });
+    else if (s.kind === 'box' && s.material !== 'ghost') solids.push({ label: `${s.label ?? 'plank'}#${i}`, m: M.Manifold.cube(s.size).translate(s.position), printed: false });
   }
   const overlaps: string[] = [];
   for (let a = 0; a < solids.length; a++)
