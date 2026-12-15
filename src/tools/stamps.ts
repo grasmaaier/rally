@@ -175,7 +175,9 @@ function buildHandle(M: ManifoldToplevel, kind: 'knob' | 'grip', fw: number, fd:
       const [z0, a] = prof[i];
       const [z1, b] = prof[i + 1];
       if (z1 - z0 < 1e-6) continue;
-      pieces.push(M.Manifold.hull([...ring(a, z0), ...ring(b, z1 + (i < prof.length - 2 ? 0.01 : 0))]));
+      // overlap the next piece by continuing this slope a little, so no ledge faces down
+      const ext = i < prof.length - 2 ? 0.01 : 0;
+      pieces.push(M.Manifold.hull([...ring(a, z0), ...ring(b + ((b - a) / (z1 - z0)) * ext, z1 + ext)]));
     }
     body = M.Manifold.union(pieces);
   }

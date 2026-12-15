@@ -77,3 +77,35 @@ describe('SVG-import met kleuren', () => {
     expect(paintColor('nietbestaand')).toBe('#000000');
   });
 });
+
+describe('meerkleurige SVG naar stempels', () => {
+  it('één laag per vulkleur, wit spaart uit, in schildervolgorde', async () => {
+    const { initManifold } = await import('../src/core/manifold');
+    const { collect } = await import('../src/core/registry');
+    const { buildArtwork } = await import('../src/geom/artwork');
+    const { NO_ASSETS } = await import('../src/core/types');
+    const M = await initManifold();
+    const text = svg(`
+      <rect width="100" height="100" fill="#ffffff"/>
+      <g fill="#2a9d4b"><rect x="45" y="40" width="10" height="60"/></g>
+      <circle cx="50" cy="35" r="30" style="fill:#e63971"/>
+      <circle cx="50" cy="35" r="12" fill="currentColor" color="#f4c20d"/>
+      <circle cx="50" cy="35" r="4" fill="white"/>`);
+    const shape = svgToShape(text, 'bloem.svg');
+    const assets = { ...NO_ASSETS, shape: () => shape };
+    try {
+      const art = buildArtwork(M, { design: 'svg', designFile: 'upload:x', size: 50, rotate: '0', text: '' }, assets, { multi: true });
+      expect(art.layers.map((l) => l.color)).toEqual(['#2a9d4b', '#e63971', '#f4c20d']);
+      // the pink disc knocks the top of the stem out; the white dot leaves a hole in the yellow heart
+      const [stem, petals, heart] = art.layers.map((l) => l.cs.area());
+      const s = 50 / 100;
+      // (circles come in as polygons: allow 2%)
+      const near = (a: number, b: number) => expect(Math.abs(a / b - 1)).toBeLessThan(0.02);
+      near(stem, 10 * (100 - 64.6) * s * s);
+      near(petals, Math.PI * (30 * 30 - 12 * 12) * s * s);
+      near(heart, Math.PI * (12 * 12 - 4 * 4) * s * s);
+    } finally {
+      collect();
+    }
+  });
+});
