@@ -167,5 +167,5 @@ export function svgToShape(text: string, name: string): ShapeAsset {
   const cx = (minX + maxX) / 2;
   const cy = (minY + maxY) / 2;
   const norm = (poly: P[]) => poly.map(([x, y]) => [(x - cx) * s, (y - cy) * s] as P);
-  return { name, polygons: raw.map(norm), aspect: w / h, paths: paths.map((p) => ({ ...p, polygons: p.polygons.map(norm) })) };
+  return { name, polygons: raw.map(norm), aspect: w / h, paths: paths.map((p) => ({ ...p, polygons: p.polygons.map(norm) })), origin: { cx, cy, scale: s } };
 }

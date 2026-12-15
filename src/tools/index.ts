@@ -13,7 +13,8 @@ import { woodworkingTool } from './woodworking';
 import { organizersTool } from './organizers';
 import { wallLampTool } from './walllamp';
 import { speakersTool } from './speakers';
+import { stampsTool } from './stamps';
 
-export const TOOLS: ToolDef[] = [vaseTool, planterTool, clockTool, handlesTool, organizersTool, gridfinityTool, jointsTool, furnitureTool, toothbrushTool, lampTool, wallLampTool, generativeTool, woodworkingTool, speakersTool];
+export const TOOLS: ToolDef[] = [vaseTool, planterTool, clockTool, handlesTool, organizersTool, gridfinityTool, jointsTool, furnitureTool, toothbrushTool, lampTool, wallLampTool, generativeTool, woodworkingTool, speakersTool, stampsTool];
 
 export const TOOL_MAP: Record<string, ToolDef> = Object.fromEntries(TOOLS.map((t) => [t.id, t]));

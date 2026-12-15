@@ -144,6 +144,11 @@ export interface ShapeAsset {
    * treat those as one black layer made of `polygons`.
    */
   paths?: ShapePathAsset[];
+  /**
+   * How the drawing was normalised: original (y-up) coordinates = p / scale + (cx, cy).
+   * Lets separate uploads from one artboard line up again.
+   */
+  origin?: { cx: number; cy: number; scale: number };
 }
 
 /** An uploaded 3D model: a triangle soup in millimetres (file units already applied when known). */
