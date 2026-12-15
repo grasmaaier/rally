@@ -311,7 +311,8 @@ function buildStamps(p: Params, { M, printer, assets }: Parameters<ToolDef['buil
       const relief = reliefOn(face, faceBase, sheetOutline.offset(-0.4, 'Round'));
       sheetIdx.push(parts.length + 1);
       parts.push({ name: `Stempel${label(i)}`, solid, color: l.color, material, select: `layer:${i}` });
-      parts.push({ name: `Stempelplaat TPU${label(i)}`, solid: relief ? sheet.add(relief) : sheet, color: l.color, material: 'tpu-95a-hf', purpose: 'flexible', select: `layer:${i}` });
+      // (no colour hint: TPU comes in few colours, the name says which ink it is for)
+      parts.push({ name: `Stempelplaat TPU${label(i)}`, solid: relief ? sheet.add(relief) : sheet, material: 'tpu-95a-hf', purpose: 'flexible', select: `layer:${i}` });
       blockIdx.push(parts.length - 2);
     } else {
       const relief = reliefOn(face, blockT, outline.offset(-0.6, 'Round'));
