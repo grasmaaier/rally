@@ -456,5 +456,13 @@ export function puffSolid(M: ManifoldToplevel, field: Grid2, box: FieldBox, o: P
     0,
     edge * 0.02,
   );
-  return solid.trimByPlane([0, 0, 1], 0);
+  const trimmed = solid.trimByPlane([0, 0, 1], 0);
+  // drop crumbs: specks the mesher leaves at needle-sharp corners or hairline bits
+  const pieces = trimmed.decompose();
+  if (pieces.length < 2) return trimmed;
+  const keepers = pieces.filter((x) => x.volume() >= CRUMB);
+  return keepers.length === pieces.length ? trimmed : keepers.length ? M.Manifold.compose(keepers) : trimmed;
 }
+
+/** Loose pieces smaller than this (mm³) are mesher specks, not letters (an i-dot is far bigger). */
+const CRUMB = 0.5;
