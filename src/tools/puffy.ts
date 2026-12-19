@@ -27,23 +27,33 @@ const MIN_EDGE: Record<Quality, number> = { draft: 0.8, normal: 0.45, fine: 0.3 
 const GRID: Record<Quality, number> = { draft: 0.5, normal: 0.3, fine: 0.22 };
 const MAX_SAMPLES = 5e6;
 
+// real filament colours (PLA Basic, pastels in PLA Matte), so the suggestion matches exactly
 const COLORS = [
-  { value: '#f2a7c3', label: 'Roze' },
-  { value: '#a7c7f2', label: 'Lichtblauw' },
-  { value: '#f6d55c', label: 'Geel' },
-  { value: '#9fdcb4', label: 'Mintgroen' },
-  { value: '#c9a7f2', label: 'Lila' },
-  { value: '#f4a261', label: 'Oranje' },
-  { value: '#e63946', label: 'Rood' },
-  { value: '#1d3557', label: 'Donkerblauw' },
-  { value: '#2a9d8f', label: 'Zeegroen' },
-  { value: '#f5f3ee', label: 'Wit' },
-  { value: '#202020', label: 'Zwart' },
-  { value: '#c0c0c0', label: 'Zilver' },
+  { value: '#e8afcf', label: 'Sakura-roze (mat)', line: 'pla-matte' },
+  { value: '#a3d8e1', label: 'IJsblauw (mat)', line: 'pla-matte' },
+  { value: '#f7d959', label: 'Citroengeel (mat)', line: 'pla-matte' },
+  { value: '#c2e189', label: 'Appelgroen (mat)', line: 'pla-matte' },
+  { value: '#ae96d4', label: 'Lilapaars (mat)', line: 'pla-matte' },
+  { value: '#f99963', label: 'Mandarijnoranje (mat)', line: 'pla-matte' },
+  { value: '#f55a74', label: 'Roze', line: 'pla-basic' },
+  { value: '#c12e1f', label: 'Rood', line: 'pla-basic' },
+  { value: '#ff6a13', label: 'Oranje', line: 'pla-basic' },
+  { value: '#fec600', label: 'Zonnebloemgeel', line: 'pla-basic' },
+  { value: '#00ae42', label: 'Bamboegroen', line: 'pla-basic' },
+  { value: '#0086d6', label: 'Cyaan', line: 'pla-basic' },
+  { value: '#0056b8', label: 'Kobaltblauw', line: 'pla-basic' },
+  { value: '#5e43b7', label: 'Paars', line: 'pla-basic' },
+  { value: '#ec008c', label: 'Magenta', line: 'pla-basic' },
+  { value: '#ffffff', label: 'Jadewit', line: 'pla-basic' },
+  { value: '#d1d3d5', label: 'Lichtgrijs', line: 'pla-basic' },
+  { value: '#545454', label: 'Donkergrijs', line: 'pla-basic' },
+  { value: '#000000', label: 'Zwart', line: 'pla-basic' },
 ];
-const RAINBOW = ['#e63946', '#f4a261', '#f6d55c', '#9fdcb4', '#a7c7f2', '#c9a7f2'];
-const PASTEL = ['#f2a7c3', '#a7c7f2', '#f6d55c', '#9fdcb4', '#c9a7f2', '#f4c6a5'];
-const colorLabel = (hex: string) => COLORS.find((c) => c.value === hex)?.label ?? hex;
+const RAINBOW = ['#c12e1f', '#ff6a13', '#fec600', '#00ae42', '#0086d6', '#5e43b7'];
+const PASTEL = ['#e8afcf', '#a3d8e1', '#f7d959', '#c2e189', '#ae96d4', '#f99963'];
+const OPTS = COLORS.map(({ value, label }) => ({ value, label }));
+const lineOf = (hex: string) => COLORS.find((c) => c.value === hex)?.line;
+const colorLabel = (hex: string) => COLORS.find((c) => c.value === hex)?.label.replace(' (mat)', '') ?? hex;
 
 const WEIGHTS = [300, 400, 500, 600, 700, 800, 900].map((w) => ({ value: String(w), label: String(w) }));
 
@@ -351,9 +361,9 @@ export const puffyTool: ToolDef = {
       ],
       help: 'Per letter (of per woord bij "aan elkaar"). Met een plaat: plaat en letters elk een eigen kleur via een kleurwissel.',
     },
-    { type: 'select', key: 'color1', label: 'Kleur letters', default: '#f2a7c3', options: COLORS, show: is('colors', 'one', 'alt') },
-    { type: 'select', key: 'color2', label: 'Tweede kleur', default: '#a7c7f2', options: COLORS, show: is('colors', 'alt') },
-    { type: 'select', key: 'plateColor', label: 'Kleur plaat', default: '#f5f3ee', options: COLORS, show: is('back', 'plate') },
+    { type: 'select', key: 'color1', label: 'Kleur letters', default: '#e8afcf', options: OPTS, show: (p) => str(p, 'colors') === 'alt' || (str(p, 'back') === 'plate' && str(p, 'colors') === 'one') },
+    { type: 'select', key: 'color2', label: 'Tweede kleur', default: '#a3d8e1', options: OPTS, show: is('colors', 'alt') },
+    { type: 'select', key: 'plateColor', label: 'Kleur plaat', default: '#ffffff', options: OPTS, show: is('back', 'plate') },
 
     { type: 'group', label: 'Kwaliteit' },
     {
@@ -367,10 +377,10 @@ export const puffyTool: ToolDef = {
   ],
   presets: [
     { name: 'Puffy naam', values: { text: 'Noor', font: 'bundled:fredoka', letterH: 45, fluff: 70, thick: 14, seams: 'none', join: 'los', back: 'none', colors: 'pastel' } },
-    { name: 'Puffer jas', values: { text: 'Puffer', font: 'bundled:bungee', letterH: 45, fluff: 60, thick: 12, seams: 'h', seamGap: 10, seamDepth: 3, join: 'los', back: 'none', colors: 'one', color1: '#1d3557' } },
-    { name: 'Ballonletters aan elkaar', values: { text: 'Party', font: 'bundled:fredoka', letterH: 50, spacing: -3, fluff: 90, thick: 18, seams: 'none', join: 'samen', back: 'none', colors: 'one', color1: '#c0c0c0' } },
-    { name: 'Sticker met rand', values: { text: 'Lieve|Mila', font: 'bundled:fredoka', letterH: 32, fluff: 75, thick: 10, seams: 'none', join: 'los', back: 'plate', rim: 4, plateT: 2, colors: 'one', color1: '#f2a7c3', plateColor: '#f5f3ee', hang: 'magnet' } },
-    { name: 'Quilt sleutelhanger', values: { text: 'Sam', font: 'bundled:righteous', letterH: 28, fluff: 65, thick: 9, seams: 'ruit', seamGap: 7, seamDepth: 2, join: 'samen', spacing: -2, back: 'none', hang: 'eye', colors: 'one', color1: '#2a9d8f' } },
+    { name: 'Puffer jas', values: { text: 'Puffer', font: 'bundled:bungee', letterH: 45, fluff: 60, thick: 12, seams: 'h', seamGap: 10, seamDepth: 3, join: 'los', back: 'none', colors: 'one' } },
+    { name: 'Ballonletters aan elkaar', values: { text: 'Party', font: 'bundled:fredoka', letterH: 50, spacing: -3, fluff: 90, thick: 18, seams: 'none', join: 'samen', back: 'none', colors: 'one' } },
+    { name: 'Sticker met rand', values: { text: 'Lieve|Mila', font: 'bundled:fredoka', letterH: 32, fluff: 75, thick: 10, seams: 'none', join: 'los', back: 'plate', rim: 4, plateT: 2, colors: 'one', color1: '#e8afcf', plateColor: '#ffffff', hang: 'magnet', magD: 6, magH: 2 } },
+    { name: 'Pufferjas sleutelhanger', values: { text: 'SAM', font: 'bundled:bungee', letterH: 30, fluff: 60, thick: 10, seams: 'h', seamGap: 7.5, seamDepth: 2.2, join: 'samen', spacing: -2.5, back: 'none', hang: 'eye', colors: 'one' } },
   ],
   assets: (p): AssetRef[] => [{ kind: 'font', key: fontRef(p) }],
   build(p, { M, printer, assets }): BuildOutput {
@@ -491,7 +501,8 @@ export const puffyTool: ToolDef = {
       solids.forEach((s, i) => {
         const at = (x: number, y: number) => (s.field.sample(x, y) > 0 ? z0 + heightOfU(profile, s.field.sample(x, y)) : 0);
         heightAt.push({ solid: s.solid, at, outline: s.piece.polys });
-        parts.push({ name: `${i + 1}: ${s.piece.name}`, solid: s.solid, color: palette[i % palette.length] });
+        const color = palette[i % palette.length];
+        parts.push({ name: `${i + 1}: ${s.piece.name}`, solid: s.solid, color, ...(palette.length > 1 ? { material: lineOf(color) } : {}) });
       });
     } else if (back === 'plate') {
       const rim = num(p, 'rim');
@@ -568,7 +579,7 @@ export const puffyTool: ToolDef = {
           return;
         }
         const cuts = spots.map(([x, y, room]) => {
-          const cone = Math.max(0, Math.min(r - 0.3, room - depth - 1));
+          const cone = Math.max(0, Math.min(r - 0.3, room - depth - 0.8));
           const body = M.Manifold.cylinder(depth + 0.01, r, r, 48).translate([x, y, -0.01]);
           const roof = cone > 0.05 ? M.Manifold.cylinder(cone, r, r - cone, 48).translate([x, y, depth]) : null;
           return roof ? body.add(roof) : body;
@@ -644,45 +655,75 @@ function insidePolys(polys: Vec2[][], x: number, y: number) {
 }
 
 /**
- * Up to `count` places for a magnet pocket where the part is thickest, each
- * with ≥ 1 mm of material above the pocket all round. Returns [x, y, room].
+ * Up to `count` places for a magnet pocket where the part is thickest: at
+ * least 0.8 mm of material over the whole pocket and a wall of 0.8 mm around
+ * it. Returns [x, y, room] with room = the lowest top over the pocket.
  */
 function magnetSpots(at: (x: number, y: number) => number, b: FieldBox, r: number, depth: number, count: number, h: number): [number, number, number][] {
-  const step = Math.max(h * 2, r / 3);
+  const step = Math.max(h * 2, r / 4);
   const cand: [number, number, number][] = [];
   for (let y = b.minY + r; y <= b.maxY - r; y += step)
     for (let x = b.minX + r; x <= b.maxX - r; x += step) {
       const z = at(x, y);
-      if (z > depth + 1.2) cand.push([x, y, z]);
+      if (z > depth + 0.8) cand.push([x, y, z]);
     }
   cand.sort((a, c) => c[2] - a[2]);
   const out: [number, number, number][] = [];
   const sep = Math.max(4 * r, (b.maxX - b.minX) / (count + 1));
-  for (const [x, y] of cand) {
+  for (const [x, y] of cand.slice(0, 3000)) {
     if (out.length >= count) break;
     if (out.some(([ox, oy]) => Math.hypot(x - ox, y - oy) < sep)) continue;
-    // the lowest point over the pocket (plus a wall of 1 mm around it)
     let room = at(x, y);
-    for (let k = 0; k < 16 && room > depth + 1; k++) {
-      const a = (k / 16) * Math.PI * 2;
-      room = Math.min(room, at(x + (r + 1) * Math.cos(a), y + (r + 1) * Math.sin(a)), at(x + r * 0.6 * Math.cos(a), y + r * 0.6 * Math.sin(a)));
+    let wall = Infinity;
+    for (let k = 0; k < 24 && room >= depth + 0.8; k++) {
+      const a = (k / 24) * Math.PI * 2;
+      const c = Math.cos(a);
+      const sn = Math.sin(a);
+      room = Math.min(room, at(x + r * c, y + r * sn), at(x + r * 0.55 * c, y + r * 0.55 * sn));
+      wall = Math.min(wall, at(x + (r + 0.8) * c, y + (r + 0.8) * sn));
     }
-    if (room >= depth + 1) out.push([x, y, room]);
+    if (room >= depth + 0.8 && wall > 0.3) out.push([x, y, room]);
   }
   return out;
 }
 
-/** A flat round tab with a hole, on the highest point of the outline. */
+/**
+ * A flat tab with a hole above the top edge of the outline: tried along the
+ * top, the place where the tab overlaps the letters most (near the middle)
+ * while the hole stays clear of them.
+ */
 function addEye(M: ManifoldToplevel, solid: Manifold, outline: Vec2[][], capH: number): Manifold {
-  let top: Vec2 = [0, -Infinity];
-  for (const poly of outline) for (const pt of poly) if (pt[1] > top[1]) top = pt;
+  const cs = keep(new M.CrossSection(outline, 'NonZero'));
+  const b = boxOf(outline);
   const R = Math.max(4, Math.min(7, capH * 0.12));
-  const hole = Math.max(1.75, R * 0.42);
+  const hole = Math.max(1.75, R * 0.4);
   const t = 3;
-  const cx = top[0];
-  const cy = top[1] + R * 0.45;
-  const tab = M.Manifold.cylinder(t - 0.6, R, R, 64).add(M.Manifold.cylinder(0.6, R, R - 0.6, 64).translate([0, 0, t - 0.6])).translate([cx, cy, 0]);
-  const cut = M.Manifold.cylinder(t * 4, hole, hole, 32).translate([cx, cy + R * 0.1, -t]);
+  const mid = (b.minX + b.maxX) / 2;
+  let best: { x: number; y: number; score: number } | null = null;
+  const steps = Math.max(8, Math.min(60, Math.round((b.maxX - b.minX) / (R / 2))));
+  for (let k = 0; k <= steps; k++) {
+    const x = b.minX + ((b.maxX - b.minX) * k) / steps;
+    // top of the outline on this vertical line
+    let top = -Infinity;
+    for (const poly of outline)
+      for (let i = 0; i < poly.length; i++) {
+        const [ax, ay] = poly[i];
+        const [bx, by] = poly[(i + 1) % poly.length];
+        if ((ax <= x) === (bx <= x)) continue;
+        top = Math.max(top, ay + ((x - ax) / (bx - ax)) * (by - ay));
+      }
+    if (top === -Infinity) continue;
+    const y = top + hole + 1;
+    if (!cs.intersect(M.CrossSection.circle(hole + 0.8, 24).translate([x, y])).isEmpty()) continue;
+    const tab = M.CrossSection.hull([M.CrossSection.circle(R, 32).translate([x, y]), M.CrossSection.circle(R, 32).translate([x, y - R])]);
+    const score = cs.intersect(tab).area() * (1 - (0.5 * Math.abs(x - mid)) / Math.max(1, b.maxX - b.minX));
+    if (!best || score > best.score) best = { x, y, score };
+  }
+  if (!best) return solid;
+  const shape = M.CrossSection.hull([M.CrossSection.circle(R, 64).translate([best.x, best.y]), M.CrossSection.circle(R, 64).translate([best.x, best.y - R])]);
+  // convex, so the hull of the plate and its inset top gives a 45° chamfer all round
+  const tab = M.Manifold.hull([shape.extrude(t - 0.6), shape.offset(-0.6, 'Round', 2, 16).extrude(0.6).translate([0, 0, t - 0.6])]);
+  const cut = M.Manifold.cylinder(t * 4, hole, hole, 32).translate([best.x, best.y, -t]);
   return solid.add(tab).subtract(cut);
 }
 
