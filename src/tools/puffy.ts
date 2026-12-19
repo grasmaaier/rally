@@ -432,8 +432,30 @@ export const puffyTool: ToolDef = {
       }
     } else for (const g of lay.glyphs) pieces.push({ name: g.ch, polys: g.polys, box: g.box, glyphs: [g] });
 
+    // early footprint check (the puff never leaves the outline), before the costly inflation;
+    // the exact check on the finished parts follows below
+    {
+      const tooBig = (name: string, w: number, d: number) => {
+        if (!fitsOn(printer, [w, d, 1]))
+          throw new UserError(`"${name}" is te groot voor deze printer (${Math.ceil(w)} × ${Math.ceil(d)} × ${Math.ceil(plateT + num(p, 'thick'))} mm). Maak de letters kleiner, zet de tekst op meer regels (met |) of kies losse letters.`);
+      };
+      const all = boxOf(pieces.flatMap((pc) => pc.polys));
+      if (back === 'plate') {
+        const r = 2 * num(p, 'rim');
+        tooBig('Sticker', all.maxX - all.minX + r, all.maxY - all.minY + r);
+      } else if (back === 'none') for (const pc of pieces) tooBig(pc.name, pc.box.maxX - pc.box.minX, pc.box.maxY - pc.box.minY);
+      else {
+        const lines = new Map<number, Vec2[][]>();
+        for (const pc of pieces) lines.set(pc.glyphs[0].line, [...(lines.get(pc.glyphs[0].line) ?? []), ...pc.polys]);
+        for (const polys of lines.values()) {
+          const b = boxOf(polys);
+          tooBig('Regel', b.maxX - b.minX, b.maxY - b.minY);
+        }
+      }
+    }
+
     // resolution: level-set edge from the time budget, Poisson grid finer
-    const q = (['draft', 'normal', 'fine'].includes(str(p, 'quality')) ? str(p, 'quality') : 'normal') as Quality;
+    const q =(['draft', 'normal', 'fine'].includes(str(p, 'quality')) ? str(p, 'quality') : 'normal') as Quality;
     const seamKind = str(p, 'seams');
     const seamW = num(p, 'seamW');
     // Poisson grid: fine enough for the strokes (and the rounded seam bottoms), bounded in nodes
@@ -441,7 +463,8 @@ export const puffyTool: ToolDef = {
     for (const pc of pieces) area += (pc.box.maxX - pc.box.minX + 3) * (pc.box.maxY - pc.box.minY + 3);
     let h = Math.min(capH / 70, GRID[q]);
     if (seamKind !== 'none') h = Math.min(h, seamW * 0.18);
-    h = Math.max(h, Math.sqrt(area / 1e6));
+    // bounded node count: big letters have wide strokes and a coarse mesh anyway
+    h = Math.max(h, Math.sqrt(area / 3e5));
 
     // seams: a channel centred on half the letter height
     let seam: SeamSpec | undefined;
