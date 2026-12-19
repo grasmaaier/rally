@@ -169,7 +169,7 @@ describe('puffy namen', () => {
         for (let j = i + 1; j < pr.length; j++) expect(pr[i].offset(0.25).intersect(pr[j].offset(0.25)).area()).toBeLessThan(1e-6);
       return out;
     });
-    expect(res.warnings.join(' ')).toMatch(/niet raken/);
+    expect(res.warnings!.join(' ')).toMatch(/niet raken/);
   });
 
   it('aan elkaar: één stuk per woord, puffs vloeien samen', async () => {

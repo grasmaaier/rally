@@ -25,7 +25,7 @@ type Quality = 'draft' | 'normal' | 'fine';
 const BUDGET: Record<Quality, number> = { draft: 0.5e6, normal: 1.4e6, fine: 3.2e6 };
 const MIN_EDGE: Record<Quality, number> = { draft: 0.8, normal: 0.45, fine: 0.3 };
 const GRID: Record<Quality, number> = { draft: 0.5, normal: 0.3, fine: 0.22 };
-const MAX_SAMPLES = 5e6;
+const MAX_SAMPLES = 3.5e6;
 
 // real filament colours (PLA Basic, pastels in PLA Matte), so the suggestion matches exactly
 const COLORS = [
@@ -441,7 +441,7 @@ export const puffyTool: ToolDef = {
     for (const pc of pieces) area += (pc.box.maxX - pc.box.minX + 3) * (pc.box.maxY - pc.box.minY + 3);
     let h = Math.min(capH / 70, GRID[q]);
     if (seamKind !== 'none') h = Math.min(h, seamW * 0.18);
-    h = Math.max(h, Math.sqrt(area / 1.5e6));
+    h = Math.max(h, Math.sqrt(area / 1e6));
 
     // seams: a channel centred on half the letter height
     let seam: SeamSpec | undefined;
