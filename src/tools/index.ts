@@ -15,7 +15,8 @@ import { wallLampTool } from './walllamp';
 import { speakersTool } from './speakers';
 import { stampsTool } from './stamps';
 import { embosserTool } from './embosser';
+import { puffyTool } from './puffy';
 
-export const TOOLS: ToolDef[] = [vaseTool, planterTool, clockTool, handlesTool, organizersTool, gridfinityTool, jointsTool, furnitureTool, toothbrushTool, lampTool, wallLampTool, generativeTool, woodworkingTool, speakersTool, stampsTool, embosserTool];
+export const TOOLS: ToolDef[] = [vaseTool, planterTool, clockTool, handlesTool, organizersTool, gridfinityTool, jointsTool, furnitureTool, toothbrushTool, lampTool, wallLampTool, generativeTool, woodworkingTool, speakersTool, stampsTool, embosserTool, puffyTool];
 
 export const TOOL_MAP: Record<string, ToolDef> = Object.fromEntries(TOOLS.map((t) => [t.id, t]));
