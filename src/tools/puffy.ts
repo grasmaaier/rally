@@ -560,7 +560,7 @@ export const puffyTool: ToolDef = {
         li++;
       }
       if (byLine.size > 1) tips.push('Elke regel heeft een eigen balk: plak de regels eventueel samen of kies "Plaat met rand" voor één stuk.');
-      if (gl1Floating(solids)) warnings.push('Puntjes of accenten die de balk niet raken worden losse stukjes: plak ze vast of kies "Plaat met rand".');
+      if (hasLooseBits(solids)) warnings.push('Puntjes of accenten die de balk niet raken worden losse stukjes: plak ze vast of kies "Plaat met rand".');
     }
 
     // magnets or a hanging eye
@@ -631,7 +631,11 @@ export const puffyTool: ToolDef = {
       tips.push('Twee kleuren in één print: schuif in Bambu Studio de laagschuif naar de hoogte uit "Kleurwissel", klik op "+" en kies het filament van de letters.');
     }
     if (back === 'none' && parts.length > 1)
-      tips.push(joined ? 'Elk woord is een eigen stuk; leg ze samen op de printplaat of verdeel ze over meer platen.' : 'Elke letter is een eigen stuk in een eigen kleur: zo print je een naam in alle kleuren zonder AMS-wissels per laag.');
+      tips.push(
+        palette.length > 1
+          ? `Elk${joined ? ' woord' : 'e letter'} is een eigen stuk in een eigen kleur: zo print je de naam in alle kleuren zonder wissels per laag.`
+          : `Elk${joined ? ' woord' : 'e letter'} is een eigen stuk; leg ze samen op de printplaat of verdeel ze over meer platen.`,
+      );
     tips.push('Print met 0,12–0,16 mm lagen (of variabele laaghoogte) voor een gladde puff; 2–3 wanden en 10–15% vulling is genoeg.');
     if (q === 'draft') tips.push('Kwaliteit staat op snel: kies "Normaal" of "Fijn" voor een gladder resultaat voordat je exporteert.');
 
@@ -639,7 +643,8 @@ export const puffyTool: ToolDef = {
   },
 };
 
-function gl1Floating(solids: { solid: Manifold }[]) {
+/** Letters made of more than one body (i-dots, accents): those bits do not reach a bar. */
+function hasLooseBits(solids: { solid: Manifold }[]) {
   return solids.some((s) => s.solid.decompose().length > 1);
 }
 
