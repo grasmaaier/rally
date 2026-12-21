@@ -19,7 +19,7 @@ import {
 } from './core/filaments';
 import { GeometryClient, type FitBuild } from './core/client';
 import { percent } from './core/fit';
-import { arrange, plateOffset } from './core/layout';
+import { arrange, plateOffset, spiralPlates } from './core/layout';
 import { build3MF, buildSTL, download, slug, type ExportObject } from './core/export';
 import { Viewer, type PartLook, type ViewMode } from './ui/viewer';
 import { buildForm, type FileHooks, type FormHandle } from './ui/form';
@@ -358,14 +358,28 @@ function render() {
   // multi-plate export buttons
   const plateBtns = $('#plate-exports');
   plateBtns.innerHTML = '';
+  const spirals = spiralPlates(res.parts, placements);
   if (plates > 1) {
     for (let i = 0; i < plates; i++) {
       const b = document.createElement('button');
       b.className = 'ghost small';
-      b.textContent = `Plaat ${i + 1}`;
+      const sp = spirals.get(i);
+      b.textContent = sp ? `Plaat ${i + 1} · spiraalvaas` : `Plaat ${i + 1}`;
+      if (sp) b.title = `${sp.name}: open deze 3MF apart en zet Spiraalvaas aan`;
       b.addEventListener('click', () => export3MF(i));
       plateBtns.append(b);
     }
+  }
+  if (spirals.size) {
+    // Bambu Studio switches spiral vase on per project, not from a 3MF of another app: say what to set
+    const list = [...spirals].map(([i, p]) => {
+      const s = p.slicer!.spiral!;
+      return `plaat ${i + 1} (${escapeHtml(p.name)}: ${s.bottom ? `${s.bottom} bodemlagen` : '0 bodemlagen'}, lijnbreedte ${fmt(s.line, 1)} mm)`;
+    });
+    plateBtns.insertAdjacentHTML(
+      'beforeend',
+      `<p class="muted small spiral-note">Spiraalvaas (vase mode): ${list.join(', ')}. Download die platen apart en zet in Bambu Studio bij Overige "Spiraalvaas" aan, met 0,2 mm lagen; één onderdeel per plaat.</p>`,
+    );
   }
   $('#export-3mf').textContent = plates > 1 ? `Download 3MF (alle ${total} delen)` : 'Download 3MF voor Bambu Studio';
 
@@ -599,6 +613,7 @@ function objectsFor(plate: number | null): ExportObject[] {
     // alpha hints at see-through filament for 3MF viewers
     color: f.color.clear ? `${f.color.hex}40` : isTranslucent(f) ? `${f.color.hex}99` : f.color.hex,
     material: `${f.line.name} ${f.color.name}`,
+    ...(p.slicer?.oneWall ? { oneWall: p.slicer.oneWall } : {}),
     transforms: placements
       .filter((pl) => pl.part === i && (plate === null || pl.plate === plate))
       .map((pl) => {
@@ -626,7 +641,8 @@ function baseName() {
 function export3MF(plate: number | null) {
   if (!state.result) return;
   const data = build3MF(objectsFor(plate), state.printer, state.tool.name);
-  save(data, `${baseName()}${plate !== null ? `-plaat-${plate + 1}` : ''}.3mf`, 'model/3mf');
+  const spiral = plate !== null && spiralPlates(state.result.parts, arrange(state.result.parts, state.printer, true)).has(plate);
+  save(data, `${baseName()}${plate !== null ? `-plaat-${plate + 1}${spiral ? '-spiraalvaas' : ''}` : ''}.3mf`, 'model/3mf');
 }
 
 function exportPart(i: number) {
@@ -861,6 +877,11 @@ function mountDesigner(tool: ToolDef) {
       result: () => state.result,
       assembled: () => !!state.result?.scene?.length && state.view === 'assembly',
       showAllSettings: () => showAllSettings(true),
+      undo: () => undo(),
+      redo: () => redo(),
+      canUndo: () => hist.canUndo,
+      canRedo: () => hist.canRedo,
+      stage: document.querySelector<HTMLElement>('.stage')!,
       onSelect: () => {
         setRightTab('inspect');
         if (phone()) setSheet(true);
@@ -1078,7 +1099,7 @@ function setupChrome() {
       }
     }
     if (!designer || designer.busy || typing || mod || document.querySelector('dialog[open], .picker')) return;
-    if (e.key === 'Delete' && !t.closest('.nv-svg')) {
+    if (e.key === 'Delete' && !t.closest('.nv-svg') && !designer.profileOpen) {
       e.preventDefault();
       designer.deleteSelected();
     } else if (e.key === 'Escape') designer.select(LAMP);

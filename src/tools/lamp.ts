@@ -1,12 +1,12 @@
 import type { Manifold, ManifoldToplevel } from 'manifold-3d';
-import type { BuildOutput, InfoBlock, ParamDef, Params, PartOut, Preset, SceneItem, ToolDef } from '../core/types';
+import type { BuildOutput, Estimate, InfoBlock, ParamDef, Params, PartOut, Preset, SceneItem, SlicerHints, ToolDef } from '../core/types';
 import { UserError, bool, num, str } from '../core/types';
 import { fitsOn, usable } from '../core/printer';
 import { TAU, clamp, lerp, mul, rotX, rotZ, smoothstep, translation, type M4 } from '../geom/helpers';
-import { ROUND, latheInnerSegs, latheSolid, latheVolume, mirrorSamples, printable, sampleAt, sampleRange, simplifySamples, type LathePattern, type LatheSample } from '../geom/lathe';
+import { ROUND, latheInnerSegs, latheSolid, latheVolume, mirrorSamples, printable, printableSplit, slopeOf, sampleAt, sampleRange, simplifySamples, type LathePattern, type LatheSample } from '../geom/lathe';
 import {
-  BORE_R, BULBS, COLOR_OPTIONS, CORE_R, COUNTED, KAP_OPTIONS, MAT_OPTIONS, POST_HOLE, RECESS, RECESS_HUB, SHAPE_OPTIONS, SOCKETS, SPACERS, SPIGOT, TEXTURE_OPTIONS,
-  bulbGlass, bulbOptions, isFluted, kapRadius, patternFor, ringFactor, shapeRadius, type Bulb, type SegSpec, type Socket,
+  BORE_R, BULBS, COLOR_OPTIONS, CORE_R, COUNTED, KAP_OPTIONS, MAT_OPTIONS, POST_HOLE, RECESS, RECESS_HUB, SHAPE_OPTIONS, SOCKETS, SPACERS, SPIGOT, SPLIT_OPTIONS, TEXTURE_OPTIONS,
+  bulbGlass, bulbOptions, closingKap, isFluted, kapRadius, usesProfile, patternFor, ringFactor, shapeRadius, type Bulb, type SegSpec, type Socket,
 } from './lampParts';
 import { fluteDepthFrac, fluteOf, flutedShellFits, flutedShellSolid, sleeveInnerMin, sleeveSolid, type Flute, type SleeveSpec } from './lampFlute';
 import { HOLEABLE, LAYER_CEIL, LAYER_PATTERNS, RELIEF as RELIEF_PATS, THICK as THICK_PATS, isShaded, layerBudget, layerField, layerHoles, layerParams, layersOf, patternLabel, type Hole as LayerHole, type LayerSetup, type LayerSpec } from './lampLayers';
@@ -21,6 +21,8 @@ import {
   HIDDEN, SEAM_THREAD, bandRings, ceilingVentArea, ceilingVentCutters, closedOf, closedParams, floorVents, inwardSamples, neckSolid, partnerRadius, partnerSamples, seamOf, seamVentArea,
   seamVentCutters, ventCutters, type CeilingVents, type ClosedSetup, type Inward, type Seam,
 } from './lampClosed';
+import { JOINT, closingOf, jointSolids, splitSolid, type ClosingMode } from './lampSplit';
+import { ProfileError, decodeProfile, profileProblem } from '../geom/profile';
 
 export const MAX_SEGMENTS = 8;
 /** Smallest wall around the bore of a solid segment (keeps the recess cone intact). */
@@ -31,6 +33,19 @@ const BASE = { top: 8, rimH: 12, rimW: 7, wall: 3, lidT: 3, slotW: 8, slotH: 9 }
 const CAP = { r: 17, h: 34, cavityR: 13, holeR: 4, top: 3 };
 const CANOPY = { floor: 3, wall: 2.4, boss: 5, screw: 4.5, cable: 3.5, knot: 9, knotH: 7 };
 const DZ = 0.25;
+/**
+ * Shades for spiral vase mode: one wall line of at most `line` mm (0.4 nozzle),
+ * 0.2 mm layers, a flat ceiling of `ceil` mm that prints as the solid bottom
+ * layers (the slicer keeps holes there; above them it prints only the
+ * largest outer contour as one spiralling line).
+ */
+export const VASE = { line: 1, layer: 0.2, ceil: 2 };
+export type KapMode = 'spiraal' | 'eenwand' | 'gewoon';
+export const KAP_PRINT: { value: KapMode; label: string }[] = [
+  { value: 'spiraal', label: 'Echte vase mode (spiraal, snelst)' },
+  { value: 'eenwand', label: 'Eén print: plafond normaal, kap als één wand' },
+  { value: 'gewoon', label: 'Gewone wand' },
+];
 /** Steel M10x1 lamp tube: grams per mm. */
 const TUBE_G_PER_MM = 0.22;
 
@@ -110,7 +125,26 @@ interface Piece {
   sleeve?: SleeveSpec;
   /** Disc: filament of the neighbour whose colour it takes. */
   material?: string;
+  /** Kap that closes in again steeper than 45° (see lampSplit.ts). */
+  closing?: Closing;
 }
+
+interface Closing {
+  mode: ClosingMode;
+  /** Widest point, from the rim (canonical mm). */
+  zw: number;
+  /** 'delen': the cut in print coordinates (ceiling on the bed). */
+  zs?: number;
+  /** 'delen': even the halves would be filled in somewhere (an S-shaped profile). */
+  residual?: boolean;
+  /** 'support': print heights that hang over. */
+  zones?: [number, number][];
+  /** 'druppel' / 'delen': how much narrower the widest point became (0–1). */
+  trimmed?: number;
+}
+
+/** Blend width (mm) of the cut-back cones of a turned part (C1 teardrop): only on the decorative shapes. */
+const blendOf = (pc: Piece) => (pc.role === 'seg' || pc.role === 'kap' || pc.role === 'lamel' ? clamp(0.03 * pc.h, 1.5, 5) : 0);
 
 // ---------------------------------------------------------------------------
 // Parameters
@@ -151,13 +185,22 @@ function slotParams(i: number): ParamDef[] {
     },
     {
       type: 'number', key: k('Var'), label: 'Vormvariant', min: 0, max: 100, step: 1, unit: '%', default: Math.round((d.v ?? 0.3) * 100),
-      show: (p) => on(p) && sh(p) !== 'hals',
-      help: 'Bol: grootte van de platte kanten · kussen: hoe bol de rand is · cilinder/schijf: afronding · tol/diabolo: diameter van punten/taille · kegel/trap/kap: diameter boven · koepel: platte top · boog: hoogte van de boog · bloem/tandwiel: diepte van blaadjes/tanden · ribbelring/geribbelde koker: diepte van de groeven (tot 20% van de straal) · stijlen: dikte · lamel: breedte van de ring.',
+      show: (p) => on(p) && sh(p) !== 'hals' && !usesProfile({ shape: sh(p), kap: str(p, k('Kap')) }),
+      help: 'Bol: grootte van de platte kanten · kussen: hoe bol de rand is · cilinder/schijf: afronding · tol/diabolo: diameter van punten/taille · kegel/trap/kap: diameter boven · bolle kap: diameter van de opening · koepel: platte top · boog: hoogte van de boog · bloem/tandwiel: diepte van blaadjes/tanden · ribbelring/geribbelde koker: diepte van de groeven (tot 20% van de straal) · stijlen: dikte · lamel: breedte van de ring.',
     },
     {
       type: 'number', key: k('N'), label: 'Aantal', min: 1, max: 48, step: 1, default: d.n ?? 3,
       show: (p) => on(p) && (COUNTED.has(sh(p)) || (sh(p) === 'kap' && (str(p, k('Kap')) === 'trap' || str(p, k('Kap')) === 'geribbeld'))),
       help: 'Pieken (tol), taillies (diabolo), treden (trap), blaadjes (bloem), tanden (tandwiel), ribben (geribbeld) of stijlen.',
+    },
+    {
+      type: 'text', key: k('Prof'), label: 'Eigen profiel', default: '', maxLength: 1500, show: () => false,
+      help: 'Getekend met "Teken profiel" in de lampontwerper: punten (straal-hoogte in duizendsten), hoeken en gladheid.',
+    },
+    {
+      type: 'select', key: k('Split'), label: 'Kap die weer dichtloopt', options: SPLIT_OPTIONS, default: 'druppel',
+      show: (p) => on(p) && sh(p) === 'kap' && closingKap(str(p, k('Kap'))),
+      help: 'Hangt de kap ergens steiler over dan Max. overhang (standaard 45°)? Druppelvorm: één stuk zonder support, waar het te steil is loopt hij als rechte kegel die vloeiend in de vorm overgaat (ook voor vase mode). In 2 delen: gedeeld op de breedste plek, de delen klikken in elkaar (meer van de bol blijft over). Met support: één stuk in de precieze vorm; Bambu Studio zet er support onder.',
     },
     { type: 'bool', key: k('Flip'), label: 'Ondersteboven', default: false, show: (p) => on(p) && !SPACERS.has(sh(p)) && sh(p) !== 'kap' && sh(p) !== 'lamel' && sh(p) !== 'ribring' },
     { type: 'select', key: k('Tex'), label: 'Textuur', options: TEXTURE_OPTIONS, default: 'glad', show: (p) => on(p) && sh(p) !== 'stijlen' && !fluted(p) },
@@ -234,7 +277,15 @@ const params: ParamDef[] = [
   },
   { type: 'group', label: 'Afwerking' },
   { type: 'number', key: 'texDepth', label: 'Diepte textuur', min: 0.4, max: 4, step: 0.1, unit: 'mm', default: 1.4 },
-  { type: 'number', key: 'shadeWall', label: 'Wand van kappen', min: 0.8, max: 3, step: 0.1, unit: 'mm', default: 1.2, help: '1–2 wandlussen wit PETG/PLA laten het licht mooi door.' },
+  {
+    type: 'select', key: 'kapPrint', label: 'Kap printen', options: KAP_PRINT, default: 'spiraal', show: anyKap,
+    help: 'Echte vase mode: de kap krijgt een eigen printplaat voor spiraalvaas (snelst, geen naad); het vlakke plafond met het gat voor de buis zijn de bodemlagen, de fitting zit in de dop van de buis. Eén print: plafond met gewone instellingen, daarboven één wand via een hoogtebereik in de 3MF (één naad). Gewone wand: 1–2 wandlussen zoals je zelf instelt.',
+  },
+  { type: 'number', key: 'shadeWall', label: 'Wand van kappen', min: 0.8, max: 3, step: 0.1, unit: 'mm', default: 1.2, help: '1–2 wandlussen wit PETG/PLA laten het licht mooi door. In vase mode of als één wand hoogstens 1 mm (één lijn van een 0,4-nozzle).' },
+  {
+    type: 'number', key: 'maxOverhang', label: 'Max. overhang', min: 45, max: 60, step: 1, unit: '°', default: 45,
+    help: 'Hoe schuin een wand zonder support mag hangen (vanaf verticaal). Bollere vormen krijgen daaronder een rechte kegel die er vloeiend in overloopt (druppelvorm). 45° lukt altijd; in vase mode met dunne lagen (0,12–0,16 mm) lukt meestal 50–60°.',
+  },
   ...shellParams,
   { type: 'group', label: 'Hanglamp', show: pendant },
   { type: 'bool', key: 'cableCap', label: 'Kapje over moer en trekontlasting', default: true, show: (p) => pendant(p) && !isPrinted(p) },
@@ -288,7 +339,22 @@ function specOf(p: Params, i: number): SegSpec {
     groove: clamp(Number.isFinite(num(p, k('Groove'))) ? num(p, k('Groove')) / 100 : 0.45, 0, 1),
     round: clamp(Number.isFinite(num(p, k('Round'))) ? num(p, k('Round')) / 100 : 0.8, 0, 1),
     scallop: clamp(Number.isFinite(num(p, k('Scallop'))) ? num(p, k('Scallop')) : 0, 0, 200),
+    prof: usesProfile({ shape: str(p, k('Shape')), kap: str(p, k('Kap')) }) ? checkedProfile(String(p[k('Prof')] ?? ''), i) : '',
+    split: (['druppel', 'delen', 'support'] as const).find((m) => m === str(p, k('Split'))) ?? 'druppel',
   };
+}
+
+/** A drawn profile from the parameters, checked (a broken or hand-edited one gives a clear message). */
+function checkedProfile(text: string, slot: number): string {
+  try {
+    const prof = decodeProfile(text);
+    const bad = prof && profileProblem(prof.pts);
+    if (bad) throw new ProfileError(bad);
+  } catch (err) {
+    if (err instanceof ProfileError) throw new UserError(`Segment ${slot}: ${err.message}`);
+    throw err;
+  }
+  return text;
 }
 
 const shapeLabel = (s: SegSpec) =>
@@ -296,7 +362,7 @@ const shapeLabel = (s: SegSpec) =>
 
 const SHORT: Record<string, string> = {
   bol: 'Bol', kussen: 'Kussen', cilinder: 'Cilinder', tol: 'Tol', diabolo: 'Diabolo', kegel: 'Kegel', koepel: 'Koepel', boog: 'Boog', trap: 'Ziggurat',
-  bloem: 'Bloemschijf', tandwiel: 'Tandwiel', schijf: 'Schijf', hals: 'Hals', stijlen: 'Stijlen', kap: 'Kap', lamel: 'Lamel', ribring: 'Ribbelring',
+  bloem: 'Bloemschijf', tandwiel: 'Tandwiel', schijf: 'Schijf', hals: 'Hals', stijlen: 'Stijlen', kap: 'Kap', lamel: 'Lamel', ribring: 'Ribbelring', eigen: 'Eigen profiel',
 };
 const shortName = (s: SegSpec) => SHORT[s.shape] ?? s.shape;
 
@@ -371,6 +437,10 @@ interface Ctx {
   closed: ClosedSetup | null;
   shellWall: number;
   shellVase: boolean;
+  /** How the kap and its layers print (see KAP_PRINT). */
+  kapMode: KapMode;
+  /** Max. overhang as radius change per mm of height (1 = 45°). */
+  slope: number;
 }
 
 /** Wall budget of a layer for the profile (thickest wall plus the relief). */
@@ -593,7 +663,8 @@ function stackFinal(pc: Piece): LatheSample[] {
 
 function finish(pc: Piece, c: Ctx) {
   const s = stackSamples(pc, c);
-  pc.final = printable(toPrint(s, pc.flipped, pc.zmin), pc.pattern, pc.minInner);
+  const pp = toPrint(s, pc.flipped, pc.zmin);
+  pc.final = pc.closing ? closingFinal(pc, pp, c) : printable(pp, pc.pattern, pc.minInner, c.slope, { blend: blendOf(pc) });
   const raw = Math.max(...s.map((q) => q.o));
   pc.shrunk = Math.max(...pc.final.map((q) => q.o)) / raw;
   if (pc.flute) {
@@ -603,11 +674,55 @@ function finish(pc: Piece, c: Ctx) {
   }
 }
 
+/**
+ * Final samples of a kap that closes in again (print coordinates, ceiling on
+ * the bed): cut at the widest point with each half printable on its own, or
+ * the exact shape for printing with support (and where it hangs over).
+ */
+function closingFinal(pc: Piece, pp: LatheSample[], c: Ctx): LatheSample[] {
+  const cl = pc.closing!;
+  const top = pp[pp.length - 1].z;
+  const open = (z: number) => z > pc.ceil + 0.5;
+  const thin = { both: true, blend: blendOf(pc) };
+  if (cl.mode === 'druppel') {
+    // one piece, a thin wall that never hangs over more than the max. angle either way (teardrop cones)
+    const out = printable(pp, pc.pattern, pc.minInner, c.slope, thin);
+    cl.trimmed = 1 - Math.max(...out.map((q) => q.o)) / Math.max(...pp.map((q) => q.o));
+    return out;
+  }
+  if (cl.mode === 'delen') {
+    // the cut stays clear of the ceiling, of the rim (post holes) and leaves room for the collar
+    const lo = pc.ceil + 8;
+    const hi = top - JOINT.L - 4 - (Number.isFinite(pc.anchorR) ? POST_HOLE + 4 : 0);
+    if (lo <= hi) {
+      const zs = clamp(top - cl.zw, lo, hi);
+      cl.zs = zs;
+      const out = printableSplit(pp, pc.pattern, pc.minInner, zs, c.slope, thin);
+      cl.trimmed = 1 - Math.max(...out.map((q) => q.o)) / Math.max(...pp.map((q) => q.o));
+      return out;
+    }
+    cl.mode = 'support';
+    cl.zs = undefined;
+  }
+  const out = printable(pp, pc.pattern, pc.minInner, c.slope, { free: open });
+  const plain = printable(pp, pc.pattern, pc.minInner, c.slope);
+  const zones: [number, number][] = [];
+  for (let k = 0; k < out.length; k++) {
+    const over = Math.abs(plain[k].o - out[k].o) > 0.3 || Math.abs(plain[k].i - out[k].i) > 0.3;
+    if (!over) continue;
+    const last = zones[zones.length - 1];
+    if (last && out[k].z - last[1] < 2) last[1] = out[k].z;
+    else zones.push([out[k].z, out[k].z]);
+  }
+  cl.zones = zones.filter((zn) => zn[1] - zn[0] > 0.5);
+  return out;
+}
+
 /** How much material printing in an orientation would add or remove (mm³). */
 function orientationCost(pc: Piece, c: Ctx, flipped: boolean) {
   const s = bodySamples(pc, c);
   const p = toPrint(s, flipped, 0);
-  const q = printable(p, pc.pattern, pc.minInner);
+  const q = printable(p, pc.pattern, pc.minInner, c.slope);
   let cost = 0;
   for (let k = 0; k < p.length - 1; k++) {
     const dz = p[k + 1].z - p[k].z;
@@ -655,7 +770,8 @@ function shadeUp(pc: Piece, c: Ctx, notes: string[]) {
   const geo = { R: Math.max(...s.map((q) => q.o)), z0: pc.ceil, H, wall: c.shadeWall };
   const f = layerField(spec, geo, pc.name);
   notes.push(...f.notes);
-  pc.grid = shadeGrid(s, f.field, pc.minInner);
+  const cl = pc.closing;
+  pc.grid = shadeGrid(s, f.field, pc.minInner, c.slope, cl ? (cl.mode === 'druppel' ? { both: true } : cl.zs !== undefined ? { split: cl.zs, both: true } : { free: (z) => z > pc.ceil + 0.5 }) : {});
   const env = gridEnvelope(pc.grid);
   pc.final = env;
   const plain = (za: number, zb: number) => {
@@ -781,6 +897,87 @@ function shellSolid(M: ManifoldToplevel, pc: Piece): Manifold {
   }
   return solid;
 }
+
+// ---------------------------------------------------------------------------
+// Vase mode for the kap and its layers
+
+/**
+ * The longest z range (print coordinates, ceiling on the bed) above the
+ * ceiling where the wall of a kap or layer is one line thin: no flange,
+ * threaded band or centring cone. Null when there is none.
+ */
+function thinZone(pc: Piece, c: Ctx): [number, number] | null {
+  const s = pc.final;
+  const shaded = !!pc.layer && isShaded(pc.layer);
+  const base = (shaded ? layerWall(pc.layer!, c) : c.shadeWall) + (pc.flute ? pc.flute.depth : 0) + 0.5;
+  const lo = pc.ceil + (pc.spigotIn ? SPIGOT.h + 0.3 : 0);
+  let best: [number, number] | null = null;
+  let from = -1;
+  for (let k = 0; k <= s.length; k++) {
+    const q = s[k];
+    const thin = !!q && q.z > lo + 0.01 && q.o - q.i <= base + q.tex * c.texDepth;
+    if (thin && from < 0) from = Math.max(lo, k > 0 ? s[k - 1].z : q.z);
+    if (!thin && from >= 0) {
+      const to = s[k - 1].z;
+      if (!best || to - from > best[1] - best[0]) best = [from, to];
+      from = -1;
+    }
+  }
+  return best && best[1] - best[0] > 5 ? best : null;
+}
+
+/** Does every slice of the solid at these heights have one outer contour (what spiral vase prints)? */
+function oneLoop(solid: Manifold, zs: number[]): boolean {
+  for (const z of zs) {
+    let outer = 0;
+    for (const poly of solid.slice(z).toPolygons()) {
+      let a = 0;
+      for (let k = 0; k < poly.length; k++) {
+        const p0 = poly[k];
+        const p1 = poly[(k + 1) % poly.length];
+        a += p0[0] * p1[1] - p1[0] * p0[1];
+      }
+      if (a > 1e-3) outer++;
+    }
+    if (outer !== 1) return false;
+  }
+  return true;
+}
+
+interface WallPlan {
+  slicer?: SlicerHints;
+  estimate?: Estimate;
+  /** 'spiraal', 'eenwand' or 'gewoon' as it prints. */
+  mode: KapMode;
+  /** Spiral: bottom layers; one wall: the range. */
+  bottom?: number;
+  zone?: [number, number];
+}
+
+/**
+ * How a kap or layer prints in the chosen mode: spiral vase (a plate of its
+ * own: the flat ceiling as bottom layers, one outer loop above), one wall in
+ * a height range above the ceiling, or plain. `zone` overrides the thin range
+ * (the halves of a split kap), `spiral` false when the part cannot spiral.
+ */
+function wallPlan(pc: Piece, solid: Manifold, c: Ctx, opts: { zone?: [number, number] | null; spiral?: boolean } = {}): WallPlan {
+  if (c.kapMode === 'gewoon') return { mode: 'gewoon' };
+  const zone = opts.zone !== undefined ? opts.zone : thinZone(pc, c);
+  const top = pc.final[pc.final.length - 1].z;
+  const line = c.shadeWall;
+  if (c.kapMode === 'spiraal' && opts.spiral !== false && zone && zone[0] <= pc.ceil + 0.3 && zone[1] >= top - 0.3 && !pc.seam && !pc.openings?.length && !Number.isFinite(pc.anchorR)) {
+    const h = zone[1] - zone[0];
+    // a scalloped rim or anything near the top would split into islands: check up to the rim
+    if (oneLoop(solid, [0.1, 0.35, 0.6, 0.85, 0.97, 0.995].map((t) => zone[0] + 0.5 + t * (h - 1)))) {
+      const bottom = Math.ceil(pc.ceil / VASE.layer - 1e-6);
+      return { mode: 'spiraal', slicer: { spiral: { bottom, line } }, estimate: 'thin', bottom };
+    }
+  }
+  if (!zone) return { mode: 'gewoon' };
+  return { mode: 'eenwand', slicer: { oneWall: [{ from: zone[0], to: zone[1], line }] }, estimate: 'thin', zone };
+}
+
+const planLabel = (w: WallPlan) => (w.mode === 'spiraal' ? ' · spiraalvaas' : w.mode === 'eenwand' ? ' · één wand' : '');
 
 // ---------------------------------------------------------------------------
 // Clearance between the bulb and the printed parts (everything is coaxial,
@@ -953,7 +1150,7 @@ const postRadius = (s: SegSpec) => lerp(4, 10, s.v) / 2;
 function insertDiscs(all: Piece[], c: Ctx, extra: number, notes: string[]) {
   const s = c.tube!;
   const wall = c.shellWall;
-  for (const pc of all) if (pc.role === 'shell') pc.shell = shellProfile(shellSpec(pc), c.texDepth, wall, { inMin: s.shellIn, hubs: [] });
+  for (const pc of all) if (pc.role === 'shell') pc.shell = shellProfile(shellSpec(pc), c.texDepth, wall, { inMin: s.shellIn, hubs: [] }, c.slope);
   const isShell = (q: Piece | null) => !!q && q.role === 'shell';
   const rim = (q: Piece, f: 0 | 1) => q.shell!.rims[f];
   const tubeIdx = all.map((q, i) => (q.chain ? -1 : i)).filter((i) => i >= 0);
@@ -1021,7 +1218,7 @@ function insertDiscs(all: Piece[], c: Ctx, extra: number, notes: string[]) {
   // shells with room for the hubs
   for (const pc of all) {
     if (pc.role !== 'shell') continue;
-    pc.shell = shellProfile(shellSpec(pc), c.texDepth, wall, { inMin: s.shellIn, hubs: pc.hubs ?? [] });
+    pc.shell = shellProfile(shellSpec(pc), c.texDepth, wall, { inMin: s.shellIn, hubs: pc.hubs ?? [] }, c.slope);
     const grown = pc.shell.grown;
     for (const f of [0, 1] as const) {
       if (grown[f] > 1) notes.push(`${pc.name}: opening ${(f === 0) === c.pendant ? 'onder' : 'boven'} Ø${(2 * pc.shell.rims[f].ro).toFixed(0)} mm (ruimte voor de buis${pc.hubs?.some((h) => h.face === f) ? ' en de moer van de schijf' : ''}).`);
@@ -1207,10 +1404,18 @@ function build(p: Params, ctx: Parameters<ToolDef['build']>[1]): BuildOutput {
     layers = { ...layers, count: 1, specs: [{ ...layers.specs[0], pat: 'segment' }] };
   }
   const shellVase = str(p, 'shellPrint') !== 'walls';
+  // thick-and-thin layer patterns need several wall lines: no single wall there
+  let kapMode: KapMode = KAP_PRINT.some((o) => o.value === p.kapPrint) ? (str(p, 'kapPrint') as KapMode) : 'spiraal';
+  const kapLayers = kapSpec ? layers.specs.slice(0, Math.max(1, layers.count)) : [];
+  if (kapSpec && kapMode !== 'gewoon' && kapLayers.some((q) => THICK_PATS.has(q.pat))) {
+    notes.push(`Kap: strepen, raster, stippen en honingraat zijn dikke en dunne wand en kunnen niet als één wandlijn — de kap print met een gewone wand.`);
+    kapMode = 'gewoon';
+  }
+  const shadeAsked = clamp(num(p, 'shadeWall'), 0.8, 3);
   const wallAsked = clamp(Number.isFinite(num(p, 'shellWall')) ? num(p, 'shellWall') : 0.8, 0.6, 3);
   const extra = tube ? clamp(Number.isFinite(num(p, 'tubeExtra')) ? num(p, 'tubeExtra') : 0, 0, 600) : 0;
   const c: Ctx = {
-    pendant: isPendant, socket, texDepth: num(p, 'texDepth'), shadeWall: clamp(num(p, 'shadeWall'), 0.8, 3), baseShape: str(p, 'baseShape'),
+    pendant: isPendant, socket, texDepth: num(p, 'texDepth'), shadeWall: kapSpec && kapMode !== 'gewoon' ? Math.min(shadeAsked, VASE.line) : shadeAsked, baseShape: str(p, 'baseShape'),
     layers, layered: !!kapSpec && layers.count > 1,
     bore: tube ? tube.slide : BORE_R,
     core: tube ? tube.slide + 2.4 : CORE_R,
@@ -1219,7 +1424,10 @@ function build(p: Params, ctx: Parameters<ToolDef['build']>[1]): BuildOutput {
     closed,
     shellWall: shellVase ? Math.min(wallAsked, 1) : wallAsked,
     shellVase,
+    kapMode,
+    slope: slopeOf(Number.isFinite(num(p, 'maxOverhang')) ? clamp(num(p, 'maxOverhang'), 45, 60) : 45),
   };
+  const deg = Math.round((Math.atan(c.slope) * 180) / Math.PI);
 
   // world order bottom → top (segment 1 is the top one)
   const order = [...specs].reverse();
@@ -1348,6 +1556,8 @@ function build(p: Params, ctx: Parameters<ToolDef['build']>[1]): BuildOutput {
       }
     }
   }
+  // spiral vase: a thin flat ceiling that prints as the bottom layers (posts or hidden vents make it thicker below)
+  if (kapPiece && kapMode === 'spiraal' && !closed) kapPiece.ceil = VASE.ceil;
   for (const pc of all) if (pc.role === 'cover') pc.flipped = isPendant;
   if (kapPiece && fluted) {
     // ribbed glass sleeve: straight fluted wall, wide enough for the socket (and the inner layers)
@@ -1443,6 +1653,17 @@ function build(p: Params, ctx: Parameters<ToolDef['build']>[1]): BuildOutput {
   if (kapPiece && c.layered) {
     const need = kapPiece.ceil + (layers.count - 1) * LAYER_CEIL + 15;
     if (kapPiece.h < need) throw new UserError(`${kapPiece.name}: een kap met ${layers.count} lagen moet minstens ${Math.ceil(need)} mm hoog zijn.`);
+  }
+
+  // a kap that closes in again under the bulb, steeper than 45°: in two parts or with support
+  if (kapPiece && !fluted && closingKap(kapPiece.spec!.kap)) {
+    const spec = kapPiece.spec!;
+    const info = closingOf(kapRadius(spec, kapTopR(kapPiece, c)), kapPiece.h - kapPiece.ceil, kapPiece.h, 0.5, c.slope);
+    if (info.steep) {
+      if (c.layered) throw new UserError(`${kapPiece.name}: een kap in lagen kan niet weer dichtlopen (de lagen passen er niet in). Neem één laag of een kap die naar de rand toe wijder wordt.`);
+      if (closed) throw new UserError(`${kapPiece.name}: een kap die weer dichtloopt heeft al een opening onder de lamp: zet "Dichte lamp" uit.`);
+      kapPiece.closing = { mode: (spec.split as ClosingMode | undefined) ?? 'druppel', zw: info.zw };
+    }
   }
 
   const finishAny = (pc: Piece) => (pc.role === 'shell' || pc.role === 'disc' ? finishPrinted(pc, c) : finish(pc, c));
@@ -1585,7 +1806,7 @@ function build(p: Params, ctx: Parameters<ToolDef['build']>[1]): BuildOutput {
     kap2.pattern = kapPiece.pattern;
     kap2.flipped = !isPendant;
     kap2.z0 = isPendant ? seamZ - H2 : seamZ;
-    kap2.final = printable(raw, kap2.pattern, 1);
+    kap2.final = printable(raw, kap2.pattern, 1, c.slope);
     kap2.zmin = 0;
     kap2.zmax = H2;
     if (seam.depth + 15 > H2) throw new UserError(`${kap2.name}: minstens ${Math.ceil(seam.depth + 15)} mm hoog voor de schroefdraad in de naad.`);
@@ -1624,7 +1845,10 @@ function build(p: Params, ctx: Parameters<ToolDef['build']>[1]): BuildOutput {
     const rimZ = isPendant ? 0 : end.h;
     const layerRims = layerPieces.map((q) => sampleAt(stackFinal(q), isPendant ? 0 : q.h, 'i'));
     const rimR = Math.min(sampleAt(s, rimZ, 'i'), ...layerRims, ...all.filter((q) => q.role === 'lamel').map((q) => q.final[0].i));
-    if (rimR * 2 < bulb.d + 4) warnings.push(`De opening (Ø${(rimR * 2).toFixed(0)} mm) is kleiner dan de lamp (Ø${bulb.d} mm): om de lamp te wisselen moet je de kap losnemen.`);
+    if (rimR * 2 < bulb.d + 4) {
+      const half = end.closing?.zs !== undefined ? `klik je het ${isPendant ? 'onder' : 'boven'}deel van de kap los` : 'moet je de kap losnemen';
+      warnings.push(`De opening (Ø${(rimR * 2).toFixed(0)} mm) is kleiner dan de lamp (Ø${bulb.d} mm): om de lamp te wisselen ${half}.`);
+    }
   }
 
   // printed tube: thread references (piece 1 of the tube; the helix continues across the joints)
@@ -1688,17 +1912,22 @@ function build(p: Params, ctx: Parameters<ToolDef['build']>[1]): BuildOutput {
       return inward > 0 ? cutter.translate([hx, y, zp]) : cutter.mirror([0, 0, 1]).translate([hx, y, zp]);
     });
 
+  // how the kap and its layers print (spiral vase, one wall, plain)
+  const plans: { name: string; plan: WallPlan }[] = [];
+  const planOut = (w: WallPlan): Partial<PartOut> => ({ ...(w.slicer ? { slicer: w.slicer } : {}), ...(w.estimate ? { estimate: w.estimate } : {}) });
   const addLayerPart = (pc: Piece) => {
     const printH = pc.final[pc.final.length - 1].z;
     const maxO = Math.max(...pc.final.map((q) => q.o));
     checkFit(pc.name, 2 * maxO, printH);
     const solid = shellSolid(M, pc);
+    const plan = wallPlan(pc, solid, c);
+    plans.push({ name: pc.name, plan });
     const idx = parts.length;
-    parts.push({ name: pc.name, solid, color: pc.color, ...materialOf(pc), select: selectOf(pc) });
+    parts.push({ name: pc.name, solid, color: pc.color, ...materialOf(pc), select: selectOf(pc), ...planOut(plan) });
     scene.push({ kind: 'part', part: idx, matrix: placeMatrix(pc) });
     pc.partIndex = idx;
     masses.push({ m: grams(solid), z: pc.z0 + pc.h / 2 });
-    rows.push([kapPiece!.spec!.slot, `${pc.name.replace(/^\d+\. /, '')} · ${patternLabel(pc.layer!)}`, `Ø${(2 * maxO).toFixed(0)} × ${pc.h.toFixed(0)} mm`, colorName(pc.color), pc.flipped ? 'ondersteboven' : 'rechtop']);
+    rows.push([kapPiece!.spec!.slot, `${pc.name.replace(/^\d+\. /, '')} · ${patternLabel(pc.layer!)}`, `Ø${(2 * maxO).toFixed(0)} × ${pc.h.toFixed(0)} mm`, colorName(pc.color), `${pc.flipped ? 'ondersteboven' : 'rechtop'}${planLabel(plan)}`]);
   };
   for (const pc of all) {
     if (pc.role === 'posts') {
@@ -1737,10 +1966,11 @@ function build(p: Params, ctx: Parameters<ToolDef['build']>[1]): BuildOutput {
       };
       const maxO = Math.max(...sh.o);
       checkFit(pc.name, 2 * maxO, sh.H);
-      if (sh.shrunk < 0.97) notes.push(`${pc.name}: zonder support kan de wand niet vlakker dan 45° lopen (in beide richtingen, voor een holle schaal), dus is hij Ø${(2 * maxO).toFixed(0)} mm geworden (i.p.v. Ø${pc.spec!.D.toFixed(0)}). Maak hem hoger voor de volle maat.`);
+      if (sh.shrunk < 0.97) notes.push(`${pc.name}: zonder support kan de wand niet vlakker dan ${deg}° lopen (in beide richtingen, voor een holle schaal), dus is hij Ø${(2 * maxO).toFixed(0)} mm geworden (i.p.v. Ø${pc.spec!.D.toFixed(0)}). Maak hem hoger voor de volle maat.`);
       const solid = pc.flute ? flutedShellSolid(M, pc.flute, c.shellWall, sh.H) : gridSolid(M, shellGrid(sh, pc.flipped, need));
       const idx = parts.length;
-      parts.push({ name: `${pc.name} (hol)`, solid, color: pc.color, ...materialOf(pc), select: selectOf(pc), ...(c.shellVase ? { estimate: 'vase' as const } : {}) });
+      // vase mode: open at both ends, a plate of its own in spiral vase with 0 bottom layers
+      parts.push({ name: `${pc.name} (hol)`, solid, color: pc.color, ...materialOf(pc), select: selectOf(pc), ...(c.shellVase ? { estimate: 'thin' as const, slicer: { spiral: { bottom: 0, line: c.shellWall } } } : {}) });
       scene.push({ kind: 'part', part: idx, matrix: placeMatrix(pc) });
       pc.partIndex = idx;
       const g = grams(solid);
@@ -1799,8 +2029,58 @@ function build(p: Params, ctx: Parameters<ToolDef['build']>[1]): BuildOutput {
     }
     if (add.length) solid = M.Manifold.union([solid, ...add]);
     if (cut.length) solid = solid.subtract(M.Manifold.union(cut));
+    if (pc.closing?.zs !== undefined) {
+      // a kap that closes in again: two halves at the widest point, the rim half turned onto its rim
+      const zs = pc.closing.zs;
+      const joint = jointSolids(M, pc.final, zs, latheInnerSegs(pc.final));
+      const sp = splitSolid(M.Manifold.union([solid, joint.bead]), zs, printH);
+      const ceilingPart = M.Manifold.union([sp.lower, joint.collar]);
+      const ceilingUp = isPendant;
+      const names = [`${pc.name} ${ceilingUp ? 'bovendeel' : 'onderdeel'}`, `${pc.name} ${ceilingUp ? 'onderdeel' : 'bovendeel'} (klikt erop)`];
+      const halves: [Manifold, M4, string][] = [
+        [ceilingPart, placeMatrix(pc), 'plafond op het bed'],
+        [sp.upper, mul(placeMatrix(pc), sp.matrix), 'rand op het bed'],
+      ];
+      // the click joint (collar, bead) needs normal walls: both halves print in one go with a single-wall range
+      const zone = thinZone(pc, c);
+      const zg = zs + 0.55 * JOINT.L + 2;
+      const lowZone: [number, number] | null = zone && Math.min(zone[1], zs - JOINT.T - 1.5) - zone[0] > 5 ? [zone[0], Math.min(zone[1], zs - JOINT.T - 1.5)] : null;
+      const upZone: [number, number] | null = zone && Math.min(zone[1], printH) - Math.max(zone[0], zg) > 5 ? [printH - Math.min(zone[1], printH), printH - Math.max(zone[0], zg)] : null;
+      const halfPlans = [wallPlan(pc, ceilingPart, c, { zone: lowZone, spiral: false }), wallPlan(pc, sp.upper, c, { zone: upZone, spiral: false })];
+      if (c.kapMode === 'spiraal') notes.push(`${pc.name}: de klikverbinding van "In 2 delen" kan niet in spiraalvaas — beide delen printen in één keer met een gewoon plafond en daarboven één wand (hoogtebereik in de 3MF). Kies "Druppelvorm" voor spiraalvaas.`);
+      halves.forEach(([m, matrix, how], k) => {
+        const idx = parts.length;
+        const plan = halfPlans[k];
+        plans.push({ name: names[k], plan });
+        parts.push({ name: names[k], solid: m, color: pc.color, select: selectOf(pc), ...materialOf(pc), ...planOut(plan) });
+        scene.push({ kind: 'part', part: idx, matrix });
+        if (k === 0) pc.partIndex = idx;
+        masses.push({ m: grams(m), z: pc.z0 + pc.h / 2 });
+        const hk = k === 0 ? zs : printH - zs;
+        rows.push([pc.spec!.slot, `${shapeLabel(pc.spec!)} · ${k === 0 ? (ceilingUp ? 'bovendeel' : 'onderdeel') : `${ceilingUp ? 'onderdeel' : 'bovendeel'}, klikt erop`}`, `Ø${(2 * maxO).toFixed(0)} × ${hk.toFixed(0)} mm`, colorName(pc.color), `${how}${planLabel(plan)}`]);
+      });
+      const rimOpen = 2 * sampleAt(pc.final, printH, 'i');
+      tips.push(
+        `${pc.name}: loopt onder de lamp weer dicht, steiler dan ${deg}°. Daarom is hij gedeeld op de breedste plek (Ø${(2 * maxO).toFixed(0)} mm, ${pc.closing.zw.toFixed(0)} mm boven de rand) in twee delen die elk zonder support printen: het deel met het plafond ligt met het plafond op het bed, het andere deel met de rand (Ø${rimOpen.toFixed(0)} mm) op het bed. Druk ze in elkaar: de kraag klikt achter een randje (speling ${String(JOINT.clr).replace('.', ',')} mm; zit hij te los, een paar druppels lijm).`,
+      );
+      if ((pc.closing.trimmed ?? 0) > 0.04) notes.push(`${pc.name}: ook in twee delen hangt de vorm hier en daar steiler dan ${deg}° over; daar loopt hij als rechte kegel (Ø${(2 * maxO).toFixed(0)} mm breed). Kies "In één stuk, met support" voor de precieze vorm.`);
+      continue;
+    }
+    if (pc.closing?.mode === 'druppel') {
+      tips.push(
+        `${pc.name}: druppelvorm. Waar de kap steiler dan ${deg}° overhangt, loopt hij als rechte kegel die vloeiend in de bol overgaat, zodat hij in één stuk zonder support print (ook in vase mode: één wand, plafond op het bed).${(pc.closing.trimmed ?? 0) > 0.04 ? ` Hij is daardoor Ø${(2 * maxO).toFixed(0)} mm breed i.p.v. Ø${pc.spec!.D.toFixed(0)}: kies "In 2 delen" of "Met support" voor de volle bol, of zet Max. overhang hoger (vase mode haalt vaak 50–60°).` : ''}`,
+      );
+    }
+    if (pc.closing?.mode === 'support' && pc.closing.zones?.length) {
+      const zones = pc.closing.zones.map(([a, b]) => `${a.toFixed(0)}–${b.toFixed(0)} mm`).join(' en ');
+      const rim = pc.closing.zones.map(([a, b]) => `${Math.max(0, printH - b).toFixed(0)}–${(printH - a).toFixed(0)} mm`).join(' en ');
+      warnings.push(`${pc.name}: in één stuk met support. Zet in Bambu Studio support aan (tree, automatisch; niet alleen op het printbed): de wand hangt over op ${zones} boven het bed (${rim} vanaf de rand van de kap). Plafond op het bed.`);
+    }
+    // the kap: spiral vase, one wall above the ceiling or plain (support rules out spiral vase)
+    const plan: WallPlan = pc.role === 'kap' ? wallPlan(pc, solid, c, { spiral: pc.closing?.mode !== 'support' }) : { mode: 'gewoon' };
+    if (pc.role === 'kap') plans.push({ name: pc.name, plan });
     const idx = parts.length;
-    parts.push({ name: pc.name, solid, color: pc.color, select: selectOf(pc), ...materialOf(pc) });
+    parts.push({ name: pc.name, solid, color: pc.color, select: selectOf(pc), ...materialOf(pc), ...planOut(plan) });
     scene.push({ kind: 'part', part: idx, matrix: pc.rot !== undefined ? placeRot(pc) : placeMatrix(pc) });
     pc.partIndex = idx;
     masses.push({ m: grams(solid), z: pc.z0 + pc.h / 2 });
@@ -1810,7 +2090,7 @@ function build(p: Params, ctx: Parameters<ToolDef['build']>[1]): BuildOutput {
       pc.role === 'seg' || pc.role === 'kap' || pc.role === 'lamel' ? shapeLabel(s!) + (pc.layer ? `${c.layered ? ' — laag 1' : ''}${isShaded(pc.layer) ? ` · ${patternLabel(pc.layer)}` : ''}` : '') + (pc.seam ? ' · met schroefdraad in de naad' : '') : pc.name,
       `Ø${(2 * maxO).toFixed(0)} × ${pc.h.toFixed(0)} mm`,
       colorName(pc.color),
-      pc.flipped ? 'ondersteboven' : 'rechtop',
+      `${pc.flipped ? 'ondersteboven' : 'rechtop'}${planLabel(plan)}`,
     ]);
     if (pc.role === 'kap') layerPieces.forEach(addLayerPart);
   }
@@ -2075,7 +2355,7 @@ function build(p: Params, ctx: Parameters<ToolDef['build']>[1]): BuildOutput {
     if (shells.length) {
       tips.push(
         c.shellVase
-          ? `Holle sierdelen in vase mode: zet in Bambu Studio "spiraalvaas" aan met 0 bodemlagen en de lijnbreedte van de buitenwand op ${c.shellWall.toFixed(1)} mm. Ze zijn open aan beide kanten; de schijven maken ze dicht.`
+          ? `Holle sierdelen in vase mode: elk staat op een eigen printplaat (spiraalvaas werkt met één onderdeel per plaat). Download die plaat, zet in Bambu Studio bij Overige "Spiraalvaas" aan met 0 bodemlagen en de lijnbreedte van de buitenwand op ${dec(c.shellWall)} mm. Ze zijn open aan beide kanten; de schijven maken ze dicht.`
           : `Holle sierdelen: ${c.shellWall.toFixed(1)} mm wand (2–3 wandlijnen), 0% vulling, geen boven- of onderlagen nodig — ze zijn open aan beide kanten; de schijven maken ze dicht.`,
       );
     }
@@ -2098,8 +2378,26 @@ function build(p: Params, ctx: Parameters<ToolDef['build']>[1]): BuildOutput {
     tips.push(`Dichte lamp: alleen LED-lampen (de warmte kan er niet goed uit). ${air} ${swap}.`);
     if (kap2.inward) tips.push(`${kap2.name.replace(/^\d+\. /, '')} met opening: print met de opening op het bed en de rand met schroefdraad boven; de bocht naar binnen is 45° (afgerond), dus geen support.`);
   }
+  // how the kap prints: spiral vase plates, one-wall ranges in the 3MF
+  const spiralPlans = plans.filter((q) => q.plan.mode === 'spiraal');
+  const onePlans = plans.filter((q) => q.plan.mode === 'eenwand');
+  const short = (n: string) => n.replace(/^\d+\. /, '');
+  if (spiralPlans.length) {
+    const how = spiralPlans.map((q) => `${short(q.name)}: ${q.plan.bottom} bodemlagen`).join(', ');
+    tips.push(
+      `Spiraalvaas (snelst, geen naad): ${how}. Elke kap staat op een eigen printplaat; download die plaat en zet in Bambu Studio bij Overige "Spiraalvaas" aan, met 0,2 mm lagen en de lijnbreedte van de buitenwand op ${dec(c.shadeWall)} mm. Het vlakke plafond (${dec(kapPiece?.ceil ?? VASE.ceil)} mm, met het gat voor de buis) zijn de bodemlagen; de fitting zit niet in de kap maar ${tube ? 'in de dop van de schroefbuis, die het plafond tegen het deel erboven klemt' : 'aan de draadbuis, die het plafond vastklemt'}.`,
+    );
+  }
+  if (onePlans.length) {
+    const how = onePlans.map((q) => `${short(q.name)} vanaf ${dec(q.plan.zone![0])} mm`).join(', ');
+    tips.push(
+      `Eén print, kap als één wand: het plafond print met je gewone instellingen, daarboven één wand van ${dec(c.shadeWall)} mm (${how}). Dat hoogtebereik staat al in de 3MF (Bambu Studio: objectlijst, hoogtebereik: 1 wandlus, 0% vulling, scarf-naad). Er blijft één naad; spiraalvaas is sneller en naadloos.${c.kapMode === 'spiraal' ? ' (Spiraalvaas kan hier niet: boven het plafond zit een draad, klikrand, lamellenrand, kartelrand of support, en spiraalvaas print alleen de buitenste lus.)' : ''}`,
+    );
+  }
   tips.push(
-    'Kappen en lamellen in wit PETG/PLA met 1–2 wandlussen en 0% infill laten het licht mooi door. Massieve segmenten: 2–3 wanden en 10–15% infill is genoeg.',
+    plans.some((q) => q.plan.mode !== 'gewoon')
+      ? 'Lamellen in wit PETG/PLA met 1–2 wandlussen en 0% infill laten het licht mooi door. Massieve segmenten: 2–3 wanden en 10–15% infill is genoeg.'
+      : 'Kappen en lamellen in wit PETG/PLA met 1–2 wandlussen en 0% infill laten het licht mooi door. Massieve segmenten: 2–3 wanden en 10–15% infill is genoeg.',
     'Bollen en koepels hebben aan de onderkant een kegel van 45°: zo printen ze zonder support.',
   );
   if (kapPiece?.layer) {
@@ -2109,7 +2407,7 @@ function build(p: Params, ctx: Parameters<ToolDef['build']>[1]): BuildOutput {
         ? `Kap in ${layerPieces.length + 1} lagen: print elke laag apart in doorschijnend PLA of PETG ("translucent"/"clear"). Een wand van 0,8–1,6 mm laat het meeste licht door; de tussenruimte van ${layers.gap} mm geeft de moiré.`
         : 'Patroonkap: print in doorschijnend PLA of PETG; een wand van 0,8–1,6 mm laat het meeste licht door.',
     );
-    if (used.some((q) => RELIEF_PATS.has(q.pat))) tips.push(`Golven en plissé hebben overal dezelfde wanddikte: 1–2 wandlussen en 0% infill${layerPieces.length ? '' : ', of vase mode (spiraalvaas) met de plafondschijf als bodemlagen'}.`);
+    if (used.some((q) => RELIEF_PATS.has(q.pat))) tips.push(`Golven en plissé hebben overal dezelfde wanddikte: ${c.kapMode === 'gewoon' ? '1–2 wandlussen en 0% infill, of kies bij Kap printen "Echte vase mode"' : 'ze printen als één wandlijn'}.`);
     const open = (q: LayerSpec) => HOLEABLE.has(q.pat) && q.holes;
     if (used.some((q) => THICK_PATS.has(q.pat) && !open(q))) tips.push('Strepen, raster, stippen en honingraat zijn dikke en dunne wand: zet 2–3 wandlussen en 100% infill (of "gap fill" aan), dan worden de dikke delen massief en zie je het patroon als licht en donker. Niet in vase mode.');
     if (used.some(open)) tips.push('Doorbroken lagen: elk gaatje loopt aan de bovenkant (zoals geprint) spits toe onder 56°, dus het print zonder support.');
@@ -2117,6 +2415,9 @@ function build(p: Params, ctx: Parameters<ToolDef['build']>[1]): BuildOutput {
   if (specs.some((s) => s.tex === 'plisse' || s.tex === 'ribbels')) tips.push('Fijne plissé: print met 0,12–0,16 mm laaghoogte en zet "naad" op "achter" of "uitgelijnd" zodat de naad in een vouw valt.');
   return { parts, scene, info, tips, warnings, defaultView: 'assembly' };
 }
+
+/** Decimal comma, one decimal (0,9 mm). */
+const dec = (v: number) => v.toFixed(1).replace('.', ',');
 
 /** Floor of the second shade of a closed lamp (mm). */
 const CLOSED_FLOOR = 2;
@@ -2306,7 +2607,7 @@ function assembly(socket: Socket, base: boolean, cover: boolean, kap: boolean, c
 
 const slot = (
   i: number,
-  s: Partial<{ shape: string; kap: string; D: number; H: number; v: number; n: number; flip: boolean; tex: string; texN: number; color: string; mat: string; groove: number; round: number; scallop: number }>,
+  s: Partial<{ shape: string; kap: string; D: number; H: number; v: number; n: number; flip: boolean; tex: string; texN: number; color: string; mat: string; groove: number; round: number; scallop: number; prof: string; split: string }>,
 ): Partial<Params> => {
   const out: Partial<Params> = {};
   if (s.shape !== undefined) out[`s${i}Shape`] = s.shape;
@@ -2323,6 +2624,8 @@ const slot = (
   if (s.groove !== undefined) out[`s${i}Groove`] = s.groove;
   if (s.round !== undefined) out[`s${i}Round`] = s.round;
   if (s.scallop !== undefined) out[`s${i}Scallop`] = s.scallop;
+  if (s.prof !== undefined) out[`s${i}Prof`] = s.prof;
+  if (s.split !== undefined) out[`s${i}Split`] = s.split;
   return out;
 };
 const stack = (...slots: Parameters<typeof slot>[1][]): Partial<Params> => Object.assign({ count: slots.length }, ...slots.map((s, i) => slot(i + 1, s)));
@@ -2582,6 +2885,37 @@ const presets: Preset[] = [
         { shape: 'schijf', D: 120, H: 8, v: 30, color: ORANGE, mat: 'mat' },
         { shape: 'ribring', D: 230, H: 14, v: 35, n: 44, groove: 42, round: 90, color: W },
         { shape: 'kap', kap: 'cilinder', D: 170, H: 150, v: 0, color: W, mat: 'mat' },
+      ),
+    },
+  },
+  {
+    name: 'Bol kap om de lamp (hanglamp)',
+    values: {
+      lampType: 'pendant', socket: 'e27', bulb27: 'a60', capColor: SAGE, canopyColor: SAGE,
+      ...stack(
+        { shape: 'cilinder', D: 48, H: 30, v: 40, color: SAGE, mat: 'mat' },
+        { shape: 'kap', kap: 'bol', D: 240, H: 175, v: 25, tex: 'ribbels', texN: 72, color: W, split: 'druppel' },
+      ),
+    },
+  },
+  {
+    name: 'Getekende kap met afgeschuinde hoeken (hanglamp)',
+    values: {
+      lampType: 'pendant', socket: 'e27', bulb27: 'a60', capColor: BLACK, canopyColor: BLACK,
+      ...stack(
+        { shape: 'eigen', D: 60, H: 40, color: BLACK, mat: 'mat', prof: 'g40_700-0k_1000-350a3_1000-700a3_560-1000k' },
+        { shape: 'kap', kap: 'eigen', D: 230, H: 170, color: W, prof: 'g40_560-0k_1000-230a10_1000-640a10_330-1000k', split: 'delen' },
+      ),
+    },
+  },
+  {
+    name: 'Getekende vazen (tafel)',
+    values: {
+      lampType: 'table', socket: 'e14', bulb14: 'g45', baseColor: TEAL,
+      ...stack(
+        { shape: 'kap', kap: 'kegel', D: 190, H: 100, v: 35, color: W },
+        { shape: 'eigen', D: 96, H: 90, color: TEAL, prof: 'g55_560-0_900-180_1000-420_760-760_520-1000' },
+        { shape: 'eigen', D: 120, H: 60, color: SAND, prof: 'g30_800-0k_1000-500f12_800-1000k' },
       ),
     },
   },

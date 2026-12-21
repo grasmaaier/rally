@@ -15,6 +15,7 @@ import {
 } from './lampModel';
 import { NodeView } from './nodes';
 import { openShapePicker } from './picker';
+import { ProfileEditor, canDrawProfile } from './profileEditor';
 
 export interface DesignerHost {
   defs: ParamDef[];
@@ -28,6 +29,12 @@ export interface DesignerHost {
   showAllSettings(): void;
   /** The user picked an element (e.g. to open the bottom sheet on a phone). */
   onSelect?(s: Sel): void;
+  undo?(): void;
+  redo?(): void;
+  canUndo?(): boolean;
+  canRedo?(): boolean;
+  /** Where the profile panel goes (over the 3D view). */
+  stage?: HTMLElement;
 }
 
 export interface DesignerEls {
@@ -96,6 +103,7 @@ export class LampDesigner {
   private tab: '3d' | 'nodes' = '3d';
   private alive = true;
   private abort = new AbortController();
+  private profile: ProfileEditor | null = null;
 
   constructor(
     private host: DesignerHost,
@@ -139,6 +147,7 @@ export class LampDesigner {
   }
 
   destroy() {
+    this.closeProfile();
     this.alive = false;
     this.abort.abort();
     this.gizmo.destroy();
@@ -166,6 +175,13 @@ export class LampDesigner {
     }
     this.gizmo.cancel();
     this.sel = next;
+    // the profile panel follows the selection to another drawable segment, else it closes
+    if (this.profile) {
+      const info = next.kind === 'seg' ? segmentInfo(p, next.slot) : null;
+      if (next.kind === 'seg' && info && canDrawProfile(info.shape, info.kap)) {
+        if (this.profile.slot !== next.slot) this.openProfile(next.slot);
+      } else this.closeProfile();
+    }
     this.renderAll();
     this.host.onSelect?.(next);
   }
@@ -181,7 +197,44 @@ export class LampDesigner {
   /** Parameters changed (any view, undo, preset). */
   refresh() {
     if (!selValid(this.sel, this.host.params())) this.sel = LAMP;
+    if (this.profile && (this.sel.kind !== 'seg' || this.sel.slot !== this.profile.slot)) this.closeProfile();
     this.renderAll();
+    this.profile?.refresh();
+  }
+
+  /** Open the side-view panel to draw the profile of a segment or shade. */
+  openProfile(slot: number) {
+    const stage = this.host.stage;
+    if (!stage) return;
+    this.profile?.destroy();
+    this.sel = { kind: 'seg', slot };
+    this.profile = new ProfileEditor(
+      {
+        params: () => this.host.params(),
+        apply: (next, key, final) => this.host.apply(next, key, final),
+        undo: () => this.host.undo?.(),
+        redo: () => this.host.redo?.(),
+        canUndo: () => this.host.canUndo?.() ?? false,
+        canRedo: () => this.host.canRedo?.() ?? false,
+        close: () => this.closeProfile(),
+      },
+      stage,
+      slot,
+    );
+    document.body.classList.add('profile-open');
+    this.renderInspectorHead();
+  }
+
+  closeProfile() {
+    if (!this.profile) return;
+    this.profile.destroy();
+    this.profile = null;
+    document.body.classList.remove('profile-open');
+    if (this.alive) this.renderInspectorHead();
+  }
+
+  get profileOpen() {
+    return !!this.profile;
   }
 
   /** A new build result arrived. */
@@ -254,6 +307,10 @@ export class LampDesigner {
     } else if (action === 'up') this.edit((p) => moveSegment(p, slot, slot - 1), () => ({ kind: 'seg', slot: Math.max(1, slot - 1) }));
     else if (action === 'down') this.edit((p) => moveSegment(p, slot, slot + 1), (p) => ({ kind: 'seg', slot: Math.min(segmentCount(p), slot + 1) }));
     else if (action === 'add') this.addSegment(anchor);
+    else if (action === 'profile') {
+      if (this.profile?.slot === slot) this.closeProfile();
+      else this.openProfile(slot);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -450,6 +507,14 @@ export class LampDesigner {
       ico = icon(GLOBAL_ICON[s.kind]);
       sub = s.kind === 'lamp' ? 'Klik een onderdeel in het model of in de stapel' : selSubtitle(s, p);
     }
-    head.innerHTML = `<span class="insp-ico">${ico}</span><div class="insp-name"><h2>${escapeHtml(selTitle(s, p))}</h2><small>${escapeHtml(sub)}</small></div><div class="insp-actions">${actions}</div>`;
+    let draw = '';
+    if (s.kind === 'seg') {
+      const i = segmentInfo(p, s.slot);
+      if (canDrawProfile(i.shape, i.kap)) {
+        const on = this.profile?.slot === s.slot;
+        draw = `<button type="button" class="insp-draw${on ? ' is-on' : ''}" data-act="profile" data-slot="${s.slot}" aria-pressed="${on}">${icon('edit')}<span>${on ? 'Profielpaneel sluiten' : i.shape === 'eigen' || i.kap === 'eigen' ? 'Profiel bewerken' : 'Teken profiel'}</span></button>`;
+      }
+    }
+    head.innerHTML = `<span class="insp-ico">${ico}</span><div class="insp-name"><h2>${escapeHtml(selTitle(s, p))}</h2><small>${escapeHtml(sub)}</small></div><div class="insp-actions">${actions}</div>${draw}`;
   }
 }

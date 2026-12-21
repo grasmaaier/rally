@@ -58,7 +58,7 @@ function interp(s: LatheSample[], z: number) {
 }
 
 /** Ring heights: the kinks of the profile plus an even grid for the pattern. */
-function ringHeights(s: LatheSample[], dz: number): number[] {
+function ringHeights(s: LatheSample[], dz: number, extra: number[] = []): number[] {
   const z0 = s[0].z;
   const z1 = s[s.length - 1].z;
   const zs = simplifySamples(s, 0.04).map((q) => q.z);
@@ -66,6 +66,7 @@ function ringHeights(s: LatheSample[], dz: number): number[] {
   for (let k = 1; k < s.length; k++) if (!!s[k].follow !== !!s[k - 1].follow) zs.push(s[k - 1].z, s[k].z);
   const n = Math.max(1, Math.ceil((z1 - z0) / dz));
   for (let k = 0; k <= n; k++) zs.push(z0 + ((z1 - z0) * k) / n);
+  for (const z of extra) if (z > z0 && z < z1) zs.push(z);
   zs.sort((a, b) => a - b);
   const out: number[] = [];
   for (const z of zs) if (!out.length || z - out[out.length - 1] > 0.005) out.push(z);
@@ -73,13 +74,23 @@ function ringHeights(s: LatheSample[], dz: number): number[] {
   return out;
 }
 
-export function shadeGrid(samples: LatheSample[], f: ShadeField, minInner: number, slope = 1): ShadeGrid {
+export interface GridOpts {
+  /** Cut height (print coordinates): above it the part prints upside down (see `printableSplit`). */
+  split?: number;
+  /** Rows printed with support: no 45° passes. */
+  free?: (z: number) => boolean;
+  /** Thin shell: the outer wall also never closes in faster than `slope` (see `printable`). */
+  both?: boolean;
+}
+
+export function shadeGrid(samples: LatheSample[], f: ShadeField, minInner: number, slope = 1, opts: GridOpts = {}): ShadeGrid {
   let segs = Math.max(48, Math.round(f.segs));
   let dz = Math.max(0.2, f.dz);
-  let z = ringHeights(samples, dz);
+  const extra = opts.split !== undefined ? [opts.split] : [];
+  let z = ringHeights(samples, dz, extra);
   while (2 * z.length * segs > BUDGET && dz < 3) {
     dz *= 1.25;
-    z = ringHeights(samples, dz);
+    z = ringHeights(samples, dz, extra);
   }
   if (2 * z.length * segs > BUDGET) segs = Math.max(48, Math.floor(BUDGET / (2 * z.length)));
   const K = z.length;
@@ -91,10 +102,21 @@ export function shadeGrid(samples: LatheSample[], f: ShadeField, minInner: numbe
     const r = rows[k];
     for (let j = 0; j < segs; j++) o[k * segs + j] = Math.max(minInner + 0.6, r.o - (r.tex > 0 ? r.tex * f.relief(z[k], ths[j]) : 0));
   }
+  const free = opts.free ?? (() => false);
+  // split part: rings from `cut` up print upside down
+  const cut = opts.split !== undefined ? z.findIndex((zz) => zz >= opts.split! - 1e-6) : K;
+  const lean = (k: number, from: number) => {
+    if (free(z[k])) return;
+    const step = slope * Math.abs(z[k] - z[from]);
+    for (let j = 0; j < segs; j++) o[k * segs + j] = Math.min(o[k * segs + j], o[from * segs + j] + step);
+  };
   // outer: no outward lean beyond `slope`
-  for (let k = 1; k < K; k++) {
-    const step = slope * (z[k] - z[k - 1]);
-    for (let j = 0; j < segs; j++) o[k * segs + j] = Math.min(o[k * segs + j], o[(k - 1) * segs + j] + step);
+  for (let k = 1; k < Math.min(K, cut + 1); k++) lean(k, k - 1);
+  for (let k = K - 2; k >= cut; k--) lean(k, k + 1);
+  // a thin shell: never closing in faster either (per half when split)
+  if (opts.both) {
+    for (let k = Math.min(K, cut + 1) - 2; k >= 0; k--) lean(k, k + 1);
+    for (let k = cut + 1; k < K; k++) lean(k, k - 1);
   }
   // inner: follows the outer wall at the pattern's thickness, square to the surface
   for (let k = 0; k < K; k++) {
@@ -117,11 +139,14 @@ export function shadeGrid(samples: LatheSample[], f: ShadeField, minInner: numbe
       inn[at] = Math.min(rr - f.thick(z[k], ths[j]) * sec, rr - 0.4);
     }
   }
-  // cavity roofs: never narrower than the ring above allows
-  for (let k = K - 2; k >= 0; k--) {
-    const step = slope * (z[k + 1] - z[k]);
-    for (let j = 0; j < segs; j++) inn[k * segs + j] = Math.min(inn[k * segs + j], inn[(k + 1) * segs + j] + step);
-  }
+  const roof = (k: number, from: number) => {
+    if (free(z[k])) return;
+    const step = slope * Math.abs(z[from] - z[k]);
+    for (let j = 0; j < segs; j++) inn[k * segs + j] = Math.min(inn[k * segs + j], inn[from * segs + j] + step);
+  };
+  // cavity roofs: never narrower than the ring above allows (upside down above the cut)
+  for (let k = Math.min(K, cut + 1) - 2; k >= 0; k--) roof(k, k + 1);
+  for (let k = cut + 1; k < K; k++) roof(k, k - 1);
   for (let a = 0; a < inn.length; a++) inn[a] = Math.max(inn[a], minInner);
   return { z, segs, o, i: inn, follow: rows.map((r) => r.follow) };
 }

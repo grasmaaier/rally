@@ -2,6 +2,7 @@ import { TAU, clamp, lerp } from '../geom/helpers';
 import { sectionFn } from '../geom/surface';
 import type { LathePattern } from '../geom/lathe';
 import { fluteOf, flutePattern } from './lampFlute';
+import { DEFAULT_KAP_PROFILE, DEFAULT_SEG_PROFILE, profileRadius } from '../geom/profile';
 
 // ---------------------------------------------------------------------------
 // Lamp hardware (typical catalogue sizes; check your own parts)
@@ -102,6 +103,7 @@ export const SHAPE_OPTIONS = [
   { value: 'stijlen', label: 'Afstandshouder — stijlen' },
   { value: 'kap', label: 'Kap (open lampenkap)' },
   { value: 'lamel', label: 'Lamel (open ring)' },
+  { value: 'eigen', label: 'Eigen profiel (getekend)' },
 ];
 
 export const KAP_OPTIONS = [
@@ -111,6 +113,8 @@ export const KAP_OPTIONS = [
   { value: 'koepel', label: 'Koepel (halve bol)' },
   { value: 'trap', label: 'Ziggurat (getrapt)' },
   { value: 'geribbeld', label: 'Geribbelde koker (glas)' },
+  { value: 'bol', label: 'Bol (sluit om de lamp)' },
+  { value: 'eigen', label: 'Eigen profiel (getekend)' },
 ];
 
 export const TEXTURE_OPTIONS = [
@@ -168,6 +172,31 @@ export interface SegSpec {
   groove?: number;
   round?: number;
   scallop?: number;
+  /** Drawn profile (shape or kap 'eigen'), see geom/profile.ts. */
+  prof?: string;
+  /** A kap that closes in again: 'delen' (two parts that click together) or 'support' (one piece). */
+  split?: string;
+}
+
+/** How a kap that closes in again (steeper than 45°) is printed. */
+export const SPLIT_OPTIONS = [
+  { value: 'druppel', label: 'Druppelvorm (zonder support)' },
+  { value: 'delen', label: 'In 2 delen (zonder support)' },
+  { value: 'support', label: 'In één stuk, met support' },
+];
+
+/** Shapes and kap shapes that may close in again under the bulb. */
+export const closingKap = (kap: string) => kap === 'bol' || kap === 'eigen';
+/** The slot uses a drawn profile. */
+export const usesProfile = (s: { shape: string; kap: string }) => s.shape === 'eigen' || (s.shape === 'kap' && s.kap === 'eigen');
+
+/** Radius of a drawn profile scaled to R × H (a broken profile falls back to the default; the build checks it first). */
+function drawnRadius(text: string | undefined, fallback: string, R: number, H: number): (z: number) => number {
+  try {
+    return profileRadius(text || fallback, R, H);
+  } catch {
+    return profileRadius(fallback, R, H);
+  }
 }
 
 /**
@@ -249,6 +278,10 @@ export function shapeRadius(s: SegSpec): (z: number) => number {
         const e = lerp(core, R, v * 0.9);
         return (t) => R - ((R - e) * Math.min(N - 1, Math.floor(t * N))) / (N - 1);
       }
+      case 'eigen': {
+        const f = drawnRadius(s.prof, DEFAULT_SEG_PROFILE, R, h);
+        return (t) => f(t * h);
+      }
       default:
         return () => R;
     }
@@ -278,11 +311,28 @@ export function kapRadius(s: SegSpec, topR: number): (z: number) => number {
         const N = Math.max(2, Math.round(s.n));
         return (t) => R - ((R - e) * Math.min(N - 1, Math.floor(t * N))) / (N - 1);
       }
+      case 'bol': {
+        // a globe around the bulb: bulges out, then closes in again to an opening at the rim
+        const ro = bolOpening(s, topR);
+        const tc = 0.45;
+        return (t) =>
+          t <= tc ? ro + (R - ro) * Math.sqrt(Math.max(0, 1 - ((tc - t) / tc) ** 2)) : topR + (R - topR) * Math.sqrt(Math.max(0, 1 - ((t - tc) / (1 - tc)) ** 2));
+      }
+      case 'eigen': {
+        const f = drawnRadius(s.prof, DEFAULT_KAP_PROFILE, R, h);
+        return (t) => f(t * h);
+      }
       default:
         return () => R;
     }
   })();
   return (z) => Math.max(topR, fn(clamp(z / h, 0, 1)));
+}
+
+/** Radius of the opening at the rim of a 'bol' kap (variant: 0 = as small as the socket allows, 100 = 90% of the widest). */
+export function bolOpening(s: SegSpec, topR: number): number {
+  const R = Math.max(s.D / 2, topR);
+  return lerp(topR, Math.max(topR, 0.9 * R), clamp(s.v, 0, 1));
 }
 
 /** Horizontal rings: radius factor (1 at the middle of a bead, lower at the joints). */

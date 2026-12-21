@@ -7,7 +7,7 @@
  * shape.
  */
 import type { NumberParam, ParamDef, Params } from '../core/types';
-import { CORE_R, SOCKETS, kapRadius, shapeRadius, type SegSpec } from '../tools/lampParts';
+import { CORE_R, SOCKETS, bolOpening, kapRadius, shapeRadius, usesProfile, type SegSpec } from '../tools/lampParts';
 import { FIT_GUIDE } from '../tools/lampTube';
 import { FLUTE_DEPTH, fluteDepthFrac } from '../tools/lampFlute';
 import { isPendant, slotKey, type Sel } from './lampModel';
@@ -57,6 +57,7 @@ function specOf(p: Params, slot: number): SegSpec {
     tex: 'glad',
     texN: 0,
     color: '',
+    prof: usesProfile({ shape: String(p[slotKey(slot, 'Shape')]), kap: String(p[slotKey(slot, 'Kap')]) }) ? String(p[slotKey(slot, 'Prof')] ?? '') : '',
   };
 }
 
@@ -120,6 +121,11 @@ function variantHandle(s: SegSpec, topR: number): Omit<Handle, 'key' | 'label' |
         const RR = Math.max(R, topR);
         return { axis: 'r', r: RR * (1 - fluteDepthFrac(v)), z: H / 2, perMm: per((FLUTE_DEPTH[1] - FLUTE_DEPTH[0]) * RR, -1) };
       }
+      if (s.kap === 'bol') {
+        // the opening at the rim
+        const RR = Math.max(R, topR);
+        return { axis: 'r', r: bolOpening(s, topR), z: 0, perMm: per(Math.max(topR, 0.9 * RR) - topR) };
+      }
       if (s.kap !== 'kegel' && s.kap !== 'klok' && s.kap !== 'trap') return null;
       const RR = Math.max(R, topR);
       return { axis: 'r', r: Math.min(RR, Math.max(topR, lerp(topR, RR, v))), z: H, perMm: per(RR - topR) };
@@ -169,7 +175,7 @@ export function handlesFor(sel: Sel, p: Params): ElementHandles | null {
         key: slotKey(sel.slot, 'Var'),
         z: wz(vh.z),
         perMm: vh.axis === 'z' && mirrored ? -vh.perMm : vh.perMm,
-        label: s.shape === 'kap' && s.kap === 'geribbeld' ? 'Groefdiepte' : (VARIANT_LABEL[s.shape] ?? 'Variant'),
+        label: s.shape === 'kap' && s.kap === 'geribbeld' ? 'Groefdiepte' : s.shape === 'kap' && s.kap === 'bol' ? 'Ø opening' : (VARIANT_LABEL[s.shape] ?? 'Variant'),
         unit: '%',
         snap: 5,
       });

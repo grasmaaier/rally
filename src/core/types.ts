@@ -185,8 +185,13 @@ export interface PartOut {
   solid: Manifold;
   quantity?: number;
   color?: string;
-  /** 'vase' = printed in spiral vase mode (single wall) for the filament estimate. */
-  estimate?: 'solid' | 'vase';
+  /**
+   * Filament estimate: 'vase' = a solid model printed in spiral vase mode (one wall line),
+   * 'thin' = the model is already what gets printed (a wall modelled at its line width).
+   */
+  estimate?: Estimate;
+  /** Slicer settings this part needs (spiral vase, single-wall height ranges); written into the 3MF. */
+  slicer?: SlicerHints;
   /** Suggested filament line id from src/core/filaments.ts (e.g. 'petg-translucent' for a lamp shade). */
   material?: string;
   /** What the part is for, so the filament choice can be checked (heat near a bulb, outdoors, flexible). */
@@ -199,6 +204,26 @@ export interface PartOut {
 }
 
 export type PartPurpose = 'lamp' | 'outdoor' | 'flexible';
+
+export type Estimate = 'solid' | 'vase' | 'thin';
+
+/** Height range (z from the bed, after placing the part) printed as one wall line. */
+export interface WallRange {
+  from: number;
+  to: number;
+  /** Line width of that wall (mm). */
+  line: number;
+}
+
+export interface SlicerHints {
+  /**
+   * Print alone on a plate in spiral vase mode: `bottom` solid bottom layers of
+   * 0.2 mm (0 = open ring), outer wall line width `line` (mm).
+   */
+  spiral?: { bottom: number; line: number };
+  /** Normal print with these height ranges as a single wall (no infill, no top/bottom layers). */
+  oneWall?: WallRange[];
+}
 
 /** Display-only items for the assembled view (wood boards, ghost outlines, placed parts). */
 export type SceneItem =
@@ -269,7 +294,9 @@ export interface PartResult {
   volume: number;
   /** Surface area in mm², used for the filament estimate. */
   area: number;
-  estimate: 'solid' | 'vase';
+  estimate: Estimate;
+  /** See PartOut.slicer (ranges already in bed coordinates). */
+  slicer?: SlicerHints;
   triangles: number;
   material?: string;
   purpose?: PartPurpose;

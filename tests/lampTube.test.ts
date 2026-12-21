@@ -112,8 +112,11 @@ describe('geprinte schroefbuis: standaard en voorbeelden', () => {
     const kv = res.info.find((b) => b.kind === 'kv')!;
     expect(kv.kind === 'kv' && kv.rows.some(([k, v]) => k === 'Holle sierdelen' && /minder filament/.test(v))).toBe(true);
     expect(kv.kind === 'kv' && kv.rows.some(([k, v]) => k === 'Schroefbuis' && /zelfremmend/.test(v))).toBe(true);
-    // hollow parts print in vase mode by default (filament estimate: one wall)
-    for (const q of res.parts.filter((q) => q.name.endsWith('(hol)'))) expect(q.estimate).toBe('vase');
+    // hollow parts print in spiral vase mode by default (modelled at the one wall; a plate each, 0 bottom layers)
+    for (const q of res.parts.filter((q) => q.name.endsWith('(hol)'))) {
+      expect(q.estimate).toBe('thin');
+      expect(q.slicer?.spiral?.bottom).toBe(0);
+    }
     const walls = await buildTool(M, tool, params({ shellPrint: 'walls', shellWall: 1.6 }));
     for (const q of walls.parts.filter((q) => q.name.endsWith('(hol)'))) expect(q.estimate).toBe('solid');
   });
@@ -158,7 +161,7 @@ describe('holle sierdelen', () => {
     expect(overlaps(res)).toEqual([]);
     expect(openRims(res, 0.8)).toEqual([]);
     const solids = placed(res);
-    const sh = solids.find((q) => q.name === `2. ${shape === 'trap' ? 'Ziggurat' : shape[0].toUpperCase() + shape.slice(1)} (hol)`)!;
+    const sh = solids.find((q) => q.name === `2. ${shape === 'trap' ? 'Ziggurat' : shape === 'eigen' ? 'Eigen profiel' : shape[0].toUpperCase() + shape.slice(1)} (hol)`)!;
     expect(sh, res.parts.map((q) => q.name).join(', ')).toBeTruthy();
     const part = res.parts[sh.part];
     // open at both ends: one hole straight through (genus 1, no other openings), nothing within the tube's clearance

@@ -1,5 +1,5 @@
 import { strToU8, zipSync } from 'fflate';
-import type { MeshData, PrinterProfile } from './types';
+import type { MeshData, PrinterProfile, WallRange } from './types';
 import { plateCenter } from './printer';
 
 export interface ExportObject {
@@ -11,6 +11,52 @@ export interface ExportObject {
   color?: string;
   /** Name of that colour/material, e.g. "PLA Basic Jadewit". */
   material?: string;
+  /** Height ranges (z above the bed) printed as one wall line: a Bambu Studio height-range modifier. */
+  oneWall?: WallRange[];
+}
+
+/**
+ * Bambu Studio / OrcaSlicer height-range modifier for a single-wall zone
+ * (all PrintRegionConfig keys, so they are allowed per range). Values are
+ * written as the slicer serializes them.
+ */
+export function oneWallOptions(line: number): [string, string][] {
+  return [
+    ['wall_loops', '1'],
+    ['sparse_infill_density', '0%'],
+    ['top_shell_layers', '0'],
+    ['bottom_shell_layers', '0'],
+    ['outer_wall_line_width', fmt(line)],
+    ['inner_wall_line_width', fmt(line)],
+    // scarf seam hides the one seam of the wall
+    ['override_filament_scarf_seam_setting', '1'],
+    ['seam_slope_type', 'external'],
+  ];
+}
+
+/**
+ * Metadata/layer_config_ranges.xml as Bambu Studio writes and reads it
+ * (bbs_3mf.cpp): `<objects><object id="n"><range min_z max_z><option opt_key>`.
+ * The id is the 1-based index of the model object, i.e. the order in which the
+ * objects first appear in the build list.
+ */
+function layerRanges(objects: ExportObject[]): string | null {
+  const out: string[] = [];
+  let index = 0;
+  for (const o of objects) {
+    if (!o.transforms.length) continue;
+    index++;
+    const ranges = (o.oneWall ?? []).filter((r) => r.to - r.from > 0.4);
+    if (!ranges.length) continue;
+    out.push(` <object id="${index}">\n`);
+    for (const r of ranges) {
+      out.push(`  <range min_z="${fmt(r.from)}" max_z="${fmt(r.to)}">\n`);
+      for (const [k, v] of oneWallOptions(r.line)) out.push(`   <option opt_key="${k}">${v}</option>\n`);
+      out.push('  </range>\n');
+    }
+    out.push(' </object>\n');
+  }
+  return out.length ? `<?xml version="1.0" encoding="utf-8"?>\n<objects>\n${out.join('')}</objects>\n` : null;
 }
 
 function fmt(v: number) {
@@ -67,6 +113,7 @@ export function build3MF(objects: ExportObject[], printer: PrinterProfile, title
   });
   parts.push('</resources>\n<build>\n');
   const [cx, cy] = plateCenter(printer);
+  // objects in id order (the slicer numbers its objects by first build item: see layerRanges)
   objects.forEach((o, i) => {
     for (const m of o.transforms) {
       const tr = [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10], m[12] + cx, m[13] + cy, m[14]];
@@ -83,12 +130,14 @@ export function build3MF(objects: ExportObject[], printer: PrinterProfile, title
     '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
     '<Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>';
 
+  const ranges = layerRanges(objects);
   return zipSync(
     {
       // flat paths: no separate directory entries, which strict OPC readers dislike
-      '[Content_Types].xml': strToU8(contentTypes),
+      '[Content_Types].xml': strToU8(ranges ? contentTypes.replace('</Types>', '<Default Extension="xml" ContentType="application/xml"/></Types>') : contentTypes),
       '_rels/.rels': strToU8(rels),
       '3D/3dmodel.model': strToU8(parts.join('')),
+      ...(ranges ? { 'Metadata/layer_config_ranges.xml': strToU8(ranges) } : {}),
     },
     { level: 6 },
   );

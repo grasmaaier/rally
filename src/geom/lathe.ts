@@ -49,36 +49,192 @@ function slopeAt(s: LatheSample[], k: number, win = 1) {
   return dz > 1e-9 ? Math.abs(s[b].o - s[a].o) / dz : 0;
 }
 
+export interface PrintableOpts {
+  /** Skip the 45° passes (outer lean, cavity roofs) where this is true: a part printed with support. */
+  free?: (z: number) => boolean;
+  /** Cavity roofs (default true); off to see how much a profile would be filled in. */
+  roofs?: boolean;
+  /**
+   * Also limit how fast the outer wall closes in going up (cut back from
+   * above, no cavity fill): a thin shell that prints as one wall (vase mode).
+   */
+  both?: boolean;
+  /** Round the cut-back cones into the shape over about this many mm (C1, see `leanLimit`). */
+  blend?: number;
+}
+
+/** Max. overhang (degrees from vertical) as a slope: radius change per mm of height. */
+export const slopeOf = (deg: number) => Math.tan((clamp(deg, 10, 75) * Math.PI) / 180);
+
+/**
+ * Limit a radius profile so it never grows faster than `slope` per mm going
+ * up (and with `both`, never shrinks faster either): where it would, a cone
+ * at exactly that angle is cut back from the foot (or the opening), the
+ * "teardrop" underside of a ball. Only material is removed. With `blend`
+ * (mm), every kink the cut made (a cone meeting the shape, or two cones) is
+ * rounded over ±2·blend with a quadratic Bézier tangent to both sides, so
+ * the cone runs smoothly (C1) into the curve; the shape away from the
+ * cones keeps its exact form, and a final pass makes the angle exact. `lim(k, prev)` may give a tighter limit
+ * (patterns), `free(k)` skips a sample.
+ */
+export function leanLimit(
+  raw: ArrayLike<number>,
+  zs: ArrayLike<number>,
+  slope: number,
+  opts: { both?: boolean; blend?: number; free?: (k: number) => boolean; lim?: (k: number, from: number, v: number[]) => number } = {},
+): number[] {
+  const n = raw.length;
+  const v = Array.from(raw);
+  const free = opts.free ?? (() => false);
+  const lim = opts.lim ?? ((k: number, from: number, w: number[]) => w[from] + slope * Math.abs(zs[k] - zs[from]));
+  const pass = () => {
+    for (let k = 1; k < n; k++) if (!free(k)) v[k] = Math.min(v[k], lim(k, k - 1, v));
+    if (opts.both) for (let k = n - 2; k >= 0; k--) if (!free(k)) v[k] = Math.min(v[k], lim(k, k + 1, v));
+  };
+  pass();
+  const sig = opts.blend ?? 0;
+  if (sig <= 0 || n < 3) return v;
+  // the kinks the cut made (slope drops where a cone meets the shape or another cone)
+  const sl = (k: number) => (v[k + 1] - v[k]) / Math.max(1e-9, zs[k + 1] - zs[k]);
+  const cutAt = (k: number) => raw[k] - v[k] > 0.02;
+  const kinks: { k: number; drop: number }[] = [];
+  for (let k = 1; k < n - 2; k++) {
+    const drop = sl(k - 1) - sl(k + 1);
+    if (drop < 0.1 || !(cutAt(k - 1) || cutAt(k) || cutAt(k + 1) || cutAt(k + 2))) continue;
+    const last = kinks[kinks.length - 1];
+    if (last && zs[k] - zs[last.k] < 1) {
+      if (drop > last.drop) kinks[kinks.length - 1] = { k, drop };
+    } else kinks.push({ k, drop });
+  }
+  const at = (z: number) => {
+    let lo = 0;
+    let hi = n - 1;
+    while (hi - lo > 1) {
+      const m = (lo + hi) >> 1;
+      if (zs[m] <= z) lo = m;
+      else hi = m;
+    }
+    const t = zs[hi] > zs[lo] ? (z - zs[lo]) / (zs[hi] - zs[lo]) : 0;
+    return v[lo] + (v[hi] - v[lo]) * t;
+  };
+  // each kink becomes a quadratic Bézier between two points on the profile, its control point where
+  // their tangents meet: C1, and its slope turns steadily from one tangent to the other (within the bound)
+  const out = [...v];
+  kinks.forEach(({ k }, q) => {
+    const zc = zs[k];
+    const prev = q > 0 ? zs[kinks[q - 1].k] : -Infinity;
+    const next = q < kinks.length - 1 ? zs[kinks[q + 1].k] : Infinity;
+    const L = Math.min(2 * sig, (zc - prev) / 2, (next - zc) / 2, zc - zs[0], zs[n - 1] - zc);
+    if (L < 0.5) return;
+    const z0 = zc - L;
+    const z2 = zc + L;
+    const h = Math.min(0.5, L / 4);
+    const v0 = at(z0);
+    const v2 = at(z2);
+    const a0 = (v0 - at(z0 - h)) / h;
+    const b2 = (at(z2 + h) - v2) / h;
+    if (a0 - b2 < 1e-3) return;
+    const zm = clamp((v2 - v0 + a0 * z0 - b2 * z2) / (a0 - b2), z0 + 1e-3, z2 - 1e-3);
+    const v1 = v0 + a0 * (zm - z0);
+    const A = z0 - 2 * zm + z2;
+    const B = 2 * (zm - z0);
+    for (let j = 0; j < n; j++) {
+      const z = zs[j];
+      if (z <= z0 || z >= z2) continue;
+      const t = Math.abs(A) < 1e-9 ? (z - z0) / B : (-B + Math.sqrt(Math.max(0, B * B - 4 * A * (z0 - z)))) / (2 * A);
+      const r = (1 - t) * (1 - t) * v0 + 2 * t * (1 - t) * v1 + t * t * v2;
+      out[j] = Math.min(raw[j], r);
+    }
+  });
+  for (let k = 0; k < n; k++) v[k] = out[k];
+  pass();
+  return v;
+}
+
 /**
  * Make a profile (in print orientation, z up from the bed) print without
  * support:
  * - the outer wall never leans out more than `slope` (1 = 45°): faster
- *   growth is cut back to a 45° cone (spheres get a conical underside, steps a chamfer);
+ *   growth is cut back to a cone at that angle (spheres get a conical,
+ *   teardrop underside, steps a chamfer); with `both` it never closes in
+ *   faster either, with `blend` the cones run tangentially into the shape;
  * - a cavity never narrows faster than `slope` going up: its roof becomes a
  *   45° cone (material is only added, so walls never get thinner);
  * - the inner surface keeps `wall` from the pattern's deepest point, and is
  *   never smaller than `minInner` (the bore).
  */
-export function printable(input: LatheSample[], pattern: LathePattern, minInner: number, slope = 1): LatheSample[] {
+export function printable(input: LatheSample[], pattern: LathePattern, minInner: number, slope = 1, opts: PrintableOpts = {}): LatheSample[] {
   const s = input.map((q) => ({ ...q }));
   const n = s.length;
+  const free = opts.free ?? (() => false);
   const f = s.map((q) => 1 - q.tex * (1 - pattern.min));
   // room for the bore and the wall, even in the pattern's valleys
   for (let k = 0; k < n; k++) s[k].o = Math.max(s[k].o, (minInner + s[k].wall + 0.5) / f[k]);
-  // outer: limit the outward lean, at the peaks and in the valleys (the pattern may fade in)
-  for (let k = 1; k < n; k++) {
-    const step = slope * (s[k].z - s[k - 1].z);
-    s[k].o = Math.min(s[k].o, s[k - 1].o + step, (s[k - 1].o * f[k - 1] + step) / f[k]);
-  }
+  // outer: limit the lean, at the peaks and in the valleys (the pattern may fade in)
+  const o = leanLimit(
+    s.map((q) => q.o),
+    s.map((q) => q.z),
+    slope,
+    {
+      both: opts.both,
+      blend: opts.blend,
+      free: (k) => free(s[k].z),
+      lim: (k, from, v) => {
+        const step = slope * Math.abs(s[k].z - s[from].z);
+        return Math.min(v[from] + step, (v[from] * f[from] + step) / f[k]);
+      },
+    },
+  );
+  for (let k = 0; k < n; k++) s[k].o = o[k];
   // inner: at least `wall` inside the valleys, measured square to a leaning wall
   for (let k = 0; k < n; k++) {
     const sec = clamp(Math.sqrt(1 + slopeAt(s, k) ** 2), 1, 2);
     s[k].i = Math.min(s[k].i, s[k].o * f[k] - s[k].wall * sec);
   }
   // cavity roofs: never narrower than the layer above allows
-  for (let k = n - 2; k >= 0; k--) s[k].i = Math.min(s[k].i, s[k + 1].i + slope * (s[k + 1].z - s[k].z));
+  if (opts.roofs !== false)
+    for (let k = n - 2; k >= 0; k--) if (!free(s[k].z)) s[k].i = Math.min(s[k].i, s[k + 1].i + slope * (s[k + 1].z - s[k].z));
   for (let k = 0; k < n; k++) s[k].i = Math.max(s[k].i, minInner);
   return s;
+}
+
+/** Samples cut at height z (the sample at z is interpolated and ends both halves). */
+export function cutSamples(s: LatheSample[], z: number): [LatheSample[], LatheSample[]] {
+  const lo = s.filter((q) => q.z < z - 1e-6);
+  const hi = s.filter((q) => q.z > z + 1e-6);
+  const k = Math.max(0, lo.length - 1);
+  const a = s[k];
+  const b = s[Math.min(s.length - 1, k + 1)];
+  const t = b.z > a.z ? clamp((z - a.z) / (b.z - a.z), 0, 1) : 0;
+  const mid: LatheSample = {
+    z,
+    o: a.o + (b.o - a.o) * t,
+    i: Number.isFinite(a.i) && Number.isFinite(b.i) ? a.i + (b.i - a.i) * t : Number.isFinite(a.i) && t < 0.5 ? a.i : Number.isFinite(b.i) && t >= 0.5 ? b.i : Infinity,
+    tex: a.tex + (b.tex - a.tex) * t,
+    wall: Math.max(a.wall, b.wall),
+    follow: !!a.follow && !!b.follow,
+  };
+  return [[...lo, mid], [{ ...mid }, ...hi]];
+}
+
+/**
+ * Printable profile of a part that is cut in two at `zs` (print
+ * orientation of the lower part): the lower part prints as it is, the upper
+ * part upside down (its far end on the bed), so each half only widens
+ * going up and needs no support. Returns one ascending list.
+ */
+export function printableSplit(input: LatheSample[], pattern: LathePattern, minInner: number, zs: number, slope = 1, opts: PrintableOpts = {}): LatheSample[] {
+  const halves = (src: LatheSample[]) => {
+    const [lo, hi] = cutSamples(src, zs);
+    return [printable(lo, pattern, minInner, slope, opts), mirrorSamples(printable(mirrorSamples(hi), pattern, minInner, slope, opts))];
+  };
+  let [a, b] = halves(input);
+  // flush at the cut: the wider half narrows to the other one at 45° (leaning in, so still printable)
+  const oJ = Math.min(a[a.length - 1].o, b[0].o);
+  if (Math.abs(a[a.length - 1].o - b[0].o) > 0.05) [a, b] = halves(input.map((q) => ({ ...q, o: Math.min(q.o, oJ + slope * Math.abs(q.z - zs)) })));
+  // both halves end in the cut: one sample there, the wider outer and the narrower inner
+  const joint = { ...a[a.length - 1], o: Math.max(a[a.length - 1].o, b[0].o), i: Math.min(a[a.length - 1].i, b[0].i) };
+  return [...a.slice(0, -1), joint, ...b.slice(1)];
 }
 
 /**
