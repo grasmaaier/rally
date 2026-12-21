@@ -71,10 +71,10 @@ export const slopeOf = (deg: number) => Math.tan((clamp(deg, 10, 75) * Math.PI) 
  * up (and with `both`, never shrinks faster either): where it would, a cone
  * at exactly that angle is cut back from the foot (or the opening), the
  * "teardrop" underside of a ball. Only material is removed. With `blend`
- * (mm), the kink where such a cone meets the shape again is rounded with a
- * Gaussian of that width taken from below (min with the cut profile), so the
- * cone runs tangentially into the curve; averaging keeps the slope bound,
- * and a final pass makes it exact. `lim(k, prev)` may give a tighter limit
+ * (mm), every kink the cut made (a cone meeting the shape, or two cones) is
+ * rounded over ±2·blend with a quadratic Bézier tangent to both sides, so
+ * the cone runs smoothly (C1) into the curve; the shape away from the
+ * cones keeps its exact form, and a final pass makes the angle exact. `lim(k, prev)` may give a tighter limit
  * (patterns), `free(k)` skips a sample.
  */
 export function leanLimit(
@@ -94,37 +94,58 @@ export function leanLimit(
   pass();
   const sig = opts.blend ?? 0;
   if (sig <= 0 || n < 3) return v;
-  // where the cut acted, widened by the blend width
-  const cut: number[] = [];
-  for (let k = 0; k < n; k++) if (raw[k] - v[k] > 0.02) cut.push(zs[k]);
-  if (!cut.length) return v;
-  const reach = 3 * sig;
-  let c = 0;
-  const near = (z: number) => {
-    while (c < cut.length - 1 && cut[c + 1] <= z) c++;
-    let d = Math.abs(z - cut[c]);
-    if (c + 1 < cut.length) d = Math.min(d, Math.abs(cut[c + 1] - z));
-    return d;
-  };
-  const out = [...v];
-  let a = 0;
-  for (let k = 0; k < n; k++) {
-    const d = near(zs[k]);
-    if (d > reach) continue;
-    while (zs[k] - zs[a] > reach) a++;
-    let sw = 0;
-    let sv = 0;
-    for (let j = a; j < n && zs[j] - zs[k] <= reach; j++) {
-      const dzj = (Math.min(n - 1, j + 1) > j ? zs[j + 1] - zs[j] : 0) + (j > 0 ? zs[j] - zs[j - 1] : 0);
-      const w = Math.exp(-((zs[j] - zs[k]) ** 2) / (2 * sig * sig)) * Math.max(dzj, 1e-6);
-      sw += w;
-      sv += w * v[j];
-    }
-    const sm = Math.min(v[k], sv / sw);
-    // fade back to the cut profile at the edge of the zone
-    const t = clamp((reach - d) / sig, 0, 1);
-    out[k] = v[k] + (sm - v[k]) * t;
+  // the kinks the cut made (slope drops where a cone meets the shape or another cone)
+  const sl = (k: number) => (v[k + 1] - v[k]) / Math.max(1e-9, zs[k + 1] - zs[k]);
+  const cutAt = (k: number) => raw[k] - v[k] > 0.02;
+  const kinks: { k: number; drop: number }[] = [];
+  for (let k = 1; k < n - 2; k++) {
+    const drop = sl(k - 1) - sl(k + 1);
+    if (drop < 0.1 || !(cutAt(k - 1) || cutAt(k) || cutAt(k + 1) || cutAt(k + 2))) continue;
+    const last = kinks[kinks.length - 1];
+    if (last && zs[k] - zs[last.k] < 1) {
+      if (drop > last.drop) kinks[kinks.length - 1] = { k, drop };
+    } else kinks.push({ k, drop });
   }
+  const at = (z: number) => {
+    let lo = 0;
+    let hi = n - 1;
+    while (hi - lo > 1) {
+      const m = (lo + hi) >> 1;
+      if (zs[m] <= z) lo = m;
+      else hi = m;
+    }
+    const t = zs[hi] > zs[lo] ? (z - zs[lo]) / (zs[hi] - zs[lo]) : 0;
+    return v[lo] + (v[hi] - v[lo]) * t;
+  };
+  // each kink becomes a quadratic Bézier between two points on the profile, its control point where
+  // their tangents meet: C1, and its slope turns steadily from one tangent to the other (within the bound)
+  const out = [...v];
+  kinks.forEach(({ k }, q) => {
+    const zc = zs[k];
+    const prev = q > 0 ? zs[kinks[q - 1].k] : -Infinity;
+    const next = q < kinks.length - 1 ? zs[kinks[q + 1].k] : Infinity;
+    const L = Math.min(2 * sig, (zc - prev) / 2, (next - zc) / 2, zc - zs[0], zs[n - 1] - zc);
+    if (L < 0.5) return;
+    const z0 = zc - L;
+    const z2 = zc + L;
+    const h = Math.min(0.5, L / 4);
+    const v0 = at(z0);
+    const v2 = at(z2);
+    const a0 = (v0 - at(z0 - h)) / h;
+    const b2 = (at(z2 + h) - v2) / h;
+    if (a0 - b2 < 1e-3) return;
+    const zm = clamp((v2 - v0 + a0 * z0 - b2 * z2) / (a0 - b2), z0 + 1e-3, z2 - 1e-3);
+    const v1 = v0 + a0 * (zm - z0);
+    const A = z0 - 2 * zm + z2;
+    const B = 2 * (zm - z0);
+    for (let j = 0; j < n; j++) {
+      const z = zs[j];
+      if (z <= z0 || z >= z2) continue;
+      const t = Math.abs(A) < 1e-9 ? (z - z0) / B : (-B + Math.sqrt(Math.max(0, B * B - 4 * A * (z0 - z)))) / (2 * A);
+      const r = (1 - t) * (1 - t) * v0 + 2 * t * (1 - t) * v1 + t * t * v2;
+      out[j] = Math.min(raw[j], r);
+    }
+  });
   for (let k = 0; k < n; k++) v[k] = out[k];
   pass();
   return v;
