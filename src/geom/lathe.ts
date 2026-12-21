@@ -49,6 +49,13 @@ function slopeAt(s: LatheSample[], k: number, win = 1) {
   return dz > 1e-9 ? Math.abs(s[b].o - s[a].o) / dz : 0;
 }
 
+export interface PrintableOpts {
+  /** Skip the 45° passes (outer lean, cavity roofs) where this is true: a part printed with support. */
+  free?: (z: number) => boolean;
+  /** Cavity roofs (default true); off to see how much a profile would be filled in. */
+  roofs?: boolean;
+}
+
 /**
  * Make a profile (in print orientation, z up from the bed) print without
  * support:
@@ -59,14 +66,16 @@ function slopeAt(s: LatheSample[], k: number, win = 1) {
  * - the inner surface keeps `wall` from the pattern's deepest point, and is
  *   never smaller than `minInner` (the bore).
  */
-export function printable(input: LatheSample[], pattern: LathePattern, minInner: number, slope = 1): LatheSample[] {
+export function printable(input: LatheSample[], pattern: LathePattern, minInner: number, slope = 1, opts: PrintableOpts = {}): LatheSample[] {
   const s = input.map((q) => ({ ...q }));
   const n = s.length;
+  const free = opts.free ?? (() => false);
   const f = s.map((q) => 1 - q.tex * (1 - pattern.min));
   // room for the bore and the wall, even in the pattern's valleys
   for (let k = 0; k < n; k++) s[k].o = Math.max(s[k].o, (minInner + s[k].wall + 0.5) / f[k]);
   // outer: limit the outward lean, at the peaks and in the valleys (the pattern may fade in)
   for (let k = 1; k < n; k++) {
+    if (free(s[k].z)) continue;
     const step = slope * (s[k].z - s[k - 1].z);
     s[k].o = Math.min(s[k].o, s[k - 1].o + step, (s[k - 1].o * f[k - 1] + step) / f[k]);
   }
@@ -76,9 +85,44 @@ export function printable(input: LatheSample[], pattern: LathePattern, minInner:
     s[k].i = Math.min(s[k].i, s[k].o * f[k] - s[k].wall * sec);
   }
   // cavity roofs: never narrower than the layer above allows
-  for (let k = n - 2; k >= 0; k--) s[k].i = Math.min(s[k].i, s[k + 1].i + slope * (s[k + 1].z - s[k].z));
+  if (opts.roofs !== false)
+    for (let k = n - 2; k >= 0; k--) if (!free(s[k].z)) s[k].i = Math.min(s[k].i, s[k + 1].i + slope * (s[k + 1].z - s[k].z));
   for (let k = 0; k < n; k++) s[k].i = Math.max(s[k].i, minInner);
   return s;
+}
+
+/** Samples cut at height z (the sample at z is interpolated and ends both halves). */
+export function cutSamples(s: LatheSample[], z: number): [LatheSample[], LatheSample[]] {
+  const lo = s.filter((q) => q.z < z - 1e-6);
+  const hi = s.filter((q) => q.z > z + 1e-6);
+  const k = Math.max(0, lo.length - 1);
+  const a = s[k];
+  const b = s[Math.min(s.length - 1, k + 1)];
+  const t = b.z > a.z ? clamp((z - a.z) / (b.z - a.z), 0, 1) : 0;
+  const mid: LatheSample = {
+    z,
+    o: a.o + (b.o - a.o) * t,
+    i: Number.isFinite(a.i) && Number.isFinite(b.i) ? a.i + (b.i - a.i) * t : Number.isFinite(a.i) && t < 0.5 ? a.i : Number.isFinite(b.i) && t >= 0.5 ? b.i : Infinity,
+    tex: a.tex + (b.tex - a.tex) * t,
+    wall: Math.max(a.wall, b.wall),
+    follow: !!a.follow && !!b.follow,
+  };
+  return [[...lo, mid], [{ ...mid }, ...hi]];
+}
+
+/**
+ * Printable profile of a part that is cut in two at `zs` (print
+ * orientation of the lower part): the lower part prints as it is, the upper
+ * part upside down (its far end on the bed), so each half only widens
+ * going up and needs no support. Returns one ascending list.
+ */
+export function printableSplit(input: LatheSample[], pattern: LathePattern, minInner: number, zs: number, slope = 1, opts: PrintableOpts = {}): LatheSample[] {
+  const [lo, hi] = cutSamples(input, zs);
+  const a = printable(lo, pattern, minInner, slope, opts);
+  const b = mirrorSamples(printable(mirrorSamples(hi), pattern, minInner, slope, opts));
+  // both halves end in the cut: one sample there, the wider outer and the narrower inner
+  const joint = { ...a[a.length - 1], o: Math.max(a[a.length - 1].o, b[0].o), i: Math.min(a[a.length - 1].i, b[0].i) };
+  return [...a.slice(0, -1), joint, ...b.slice(1)];
 }
 
 /**
