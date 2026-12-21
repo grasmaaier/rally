@@ -158,7 +158,7 @@ describe('holle sierdelen', () => {
     expect(overlaps(res)).toEqual([]);
     expect(openRims(res, 0.8)).toEqual([]);
     const solids = placed(res);
-    const sh = solids.find((q) => q.name === `2. ${shape === 'trap' ? 'Ziggurat' : shape[0].toUpperCase() + shape.slice(1)} (hol)`)!;
+    const sh = solids.find((q) => q.name === `2. ${shape === 'trap' ? 'Ziggurat' : shape === 'eigen' ? 'Eigen profiel' : shape[0].toUpperCase() + shape.slice(1)} (hol)`)!;
     expect(sh, res.parts.map((q) => q.name).join(', ')).toBeTruthy();
     const part = res.parts[sh.part];
     // open at both ends: one hole straight through (genus 1, no other openings), nothing within the tube's clearance
