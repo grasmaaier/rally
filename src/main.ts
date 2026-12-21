@@ -861,6 +861,11 @@ function mountDesigner(tool: ToolDef) {
       result: () => state.result,
       assembled: () => !!state.result?.scene?.length && state.view === 'assembly',
       showAllSettings: () => showAllSettings(true),
+      undo: () => undo(),
+      redo: () => redo(),
+      canUndo: () => hist.canUndo,
+      canRedo: () => hist.canRedo,
+      stage: document.querySelector<HTMLElement>('.stage')!,
       onSelect: () => {
         setRightTab('inspect');
         if (phone()) setSheet(true);
@@ -1078,7 +1083,7 @@ function setupChrome() {
       }
     }
     if (!designer || designer.busy || typing || mod || document.querySelector('dialog[open], .picker')) return;
-    if (e.key === 'Delete' && !t.closest('.nv-svg')) {
+    if (e.key === 'Delete' && !t.closest('.nv-svg') && !designer.profileOpen) {
       e.preventDefault();
       designer.deleteSelected();
     } else if (e.key === 'Escape') designer.select(LAMP);

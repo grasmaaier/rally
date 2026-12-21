@@ -381,7 +381,7 @@ export function smoothStroke(stroke: Vec[], g: number): ProfilePoint[] {
     sm[0] = pts[0];
     sm[n - 1] = pts[n - 1];
   }
-  const K = Math.round(lerp(36, 5, t));
+  const K = Math.round(lerp(30, 5, t));
   return resample(sm, Math.min(K, n)).map(([r, z]) => ({ r: Math.max(0, r), z }));
 }
 
