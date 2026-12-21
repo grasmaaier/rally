@@ -144,7 +144,7 @@ export const SHELL_PRINT = [
 ];
 
 export const shellParams: ParamDef[] = [
-  { type: 'select', key: 'shellPrint', label: 'Holle sierdelen', options: SHELL_PRINT, default: 'vase', show: printed, help: 'Bol, kussen, cilinder, tol, kegel… worden dunne open schalen zonder vulling, dichtgemaakt door de schijven. Vase mode: zet "spiraalvaas" aan met 0 bodemlagen.' },
+  { type: 'select', key: 'shellPrint', label: 'Holle sierdelen', options: SHELL_PRINT, default: 'vase', show: printed, help: 'Bol, kussen, cilinder, tol, kegel… worden dunne open schalen zonder vulling, dichtgemaakt door de schijven. Vase mode: elk deel krijgt een eigen printplaat voor spiraalvaas (0 bodemlagen).' },
   {
     type: 'number', key: 'shellWall', label: 'Wand sierdelen', min: 0.8, max: 3, step: 0.1, unit: 'mm', default: 0.8, show: printed,
     help: 'Vase mode: zet de lijnbreedte van de buitenwand op deze maat (hoogstens ~2× de nozzle, dus max. 1 mm). Gewone wand: 2–3 wandlijnen.',

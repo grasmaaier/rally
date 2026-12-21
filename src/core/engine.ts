@@ -1,6 +1,6 @@
 import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import { collect } from './registry';
-import { NO_ASSETS, UserError, type AssetStore, type BuildResult, type Params, type PartResult, type PrinterProfile, type SceneResult, type ToolDef } from './types';
+import { NO_ASSETS, UserError, type AssetStore, type BuildResult, type Params, type PartResult, type PrinterProfile, type SceneResult, type SlicerHints, type ToolDef } from './types';
 import { mul, translation } from '../geom/helpers';
 
 function meshOf(m: Manifold) {
@@ -15,6 +15,14 @@ function meshOf(m: Manifold) {
     positions[i * 3 + 2] = vp[i * n + 2];
   }
   return { positions, indices: new Uint32Array(mesh.triVerts) };
+}
+
+/** Slicer hints in bed coordinates (the part is moved up by dz to rest on the bed). */
+function shiftHints(h: SlicerHints, dz: number): SlicerHints {
+  return {
+    ...(h.spiral ? { spiral: { ...h.spiral } } : {}),
+    ...(h.oneWall ? { oneWall: h.oneWall.map((r) => ({ ...r, from: r.from + dz, to: r.to + dz })) } : {}),
+  };
 }
 
 /** Run a tool and convert its manifolds into plain, transferable mesh data. */
@@ -45,6 +53,7 @@ export function runBuild(M: ManifoldToplevel, tool: ToolDef, params: Params, pri
         triangles: placed.numTri(),
         material: p.material,
         purpose: p.purpose,
+        ...(p.slicer ? { slicer: shiftHints(p.slicer, d[2]) } : {}),
         ...(p.select ? { select: p.select } : {}),
       };
     });

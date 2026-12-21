@@ -1,4 +1,4 @@
-import type { PartPurpose, PrinterProfile } from './types';
+import type { Estimate, PartPurpose, PrinterProfile } from './types';
 
 /*
  * Bambu Lab filament catalogue.
@@ -630,7 +630,7 @@ export interface EstimateInput {
   volume: number;
   /** mm² */
   area: number;
-  estimate: 'solid' | 'vase';
+  estimate: Estimate;
 }
 
 /** Shell thickness for 2 walls / top and bottom of a 0.4 mm nozzle (mm). */
@@ -647,6 +647,8 @@ export const FILAMENT_DIAMETER_MM = 1.75;
  */
 export function printedVolume(p: EstimateInput): number {
   if (p.estimate === 'vase') return Math.min(p.area * VASE_WALL_MM, p.volume);
+  // modelled at its printed wall (and a solid ceiling): the model is the plastic
+  if (p.estimate === 'thin') return p.volume;
   const shell = Math.min(p.volume, p.area * SHELL_MM);
   return shell + (p.volume - shell) * INFILL;
 }
@@ -673,7 +675,7 @@ export interface UsageItem {
   grams: number;
   filament: ResolvedFilament;
   purpose?: PartPurpose;
-  estimate: 'solid' | 'vase';
+  estimate: Estimate;
 }
 
 export interface ShoppingRow {
@@ -728,7 +730,7 @@ export function shoppingList(items: UsageItem[], printer: PrinterProfile): Shopp
 
   if (items.some((it) => isTranslucent(it.filament))) {
     notes.push('Transparant: print met 2 wanden of in vase mode (spiraal) voor de mooiste lichtdoorlaat; infill en dikke wanden geven vlekken.');
-    if (items.some((it) => isTranslucent(it.filament) && it.estimate !== 'vase')) notes.push('Doorschijnend filament wordt helderder met minder koeling en iets hogere temperatuur; vulling zie je door de wand heen.');
+    if (items.some((it) => isTranslucent(it.filament) && it.estimate === 'solid')) notes.push('Doorschijnend filament wordt helderder met minder koeling en iets hogere temperatuur; vulling zie je door de wand heen.');
   }
   for (const line of lines.values()) {
     const used = items.filter((it) => it.filament.line.id === line.id);

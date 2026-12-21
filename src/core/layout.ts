@@ -21,7 +21,7 @@ const GAP = 6;
  */
 export function arrange(parts: PartResult[], printer: PrinterProfile, expandCopies: boolean): Placement[] {
   const u = usable(printer);
-  type Item = { part: number; copy: number; w: number; d: number; rotated: boolean };
+  type Item = { part: number; copy: number; w: number; d: number; rotated: boolean; spiral: boolean };
   const items: Item[] = [];
   parts.forEach((p, i) => {
     const n = expandCopies ? p.quantity : 1;
@@ -34,10 +34,11 @@ export function arrange(parts: PartResult[], printer: PrinterProfile, expandCopi
       [w, d] = [d, w];
       rotated = true;
     }
-    for (let c = 0; c < n; c++) items.push({ part: i, copy: c, w, d, rotated });
+    // spiral vase works for a single object per plate: each copy gets a plate of its own
+    for (let c = 0; c < n; c++) items.push({ part: i, copy: c, w, d, rotated, spiral: !!p.slicer?.spiral });
   });
   // tallest-first shelf packing on depth
-  const order = items.map((_, i) => i).sort((a, b) => items[b].d - items[a].d || items[b].w - items[a].w);
+  const order = items.map((_, i) => i).filter((i) => !items[i].spiral).sort((a, b) => items[b].d - items[a].d || items[b].w - items[a].w);
   const out: Placement[] = [];
   let plate = 0;
   let shelfY = 0;
@@ -89,6 +90,16 @@ export function arrange(parts: PartResult[], printer: PrinterProfile, expandCopi
       }
     }
   }
+  // spiral vase parts after the normal plates, one per plate
+  let next = out.length ? Math.max(...out.map((o) => o.plate)) + 1 : 0;
+  for (const it of items) if (it.spiral) out.push({ part: it.part, copy: it.copy, rotated: it.rotated, plate: next++, x: 0, y: 0 });
+  return out;
+}
+
+/** Plates that hold a spiral vase part (index → the part). */
+export function spiralPlates(parts: PartResult[], placements: Placement[]): Map<number, PartResult> {
+  const out = new Map<number, PartResult>();
+  for (const pl of placements) if (parts[pl.part]?.slicer?.spiral) out.set(pl.plate, parts[pl.part]);
   return out;
 }
 
