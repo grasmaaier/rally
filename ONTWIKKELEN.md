@@ -161,6 +161,29 @@ export const coasterTool: ToolDef = {
   (`'lamp'`, `'outdoor'`, `'flexible'`) en `estimate: 'vase'` meekrijgen; daar rekent de
   boodschappenlijst mee.
 
+### Lampen: getekend profiel, overhang en kappen die dichtlopen
+
+- **Eigen profiel** (`geom/profile.ts`): de parameter `s{i}Prof` is een korte tekst, veilig in een link:
+  `g35_620-0k_1000-450f8_400-1000k`. `g35` is de gladheid (0–100) van de schets; daarna punten
+  `straal-hoogte` in duizendsten van de grootste straal en de hoogte (onder → boven, zoals het onderdeel in
+  de lamp staat), eventueel met een hoek: `k` scherp, `a<mm>` afgeschuind (beenlengte), `f<mm>` afgerond
+  (straal). Punten zonder letter zijn gladde splinepunten (centripetale Catmull-Rom). Hoogstens
+  `MAX_POINTS` punten. `profileRadius(tekst, R, H)` geeft de straal per hoogte; een profiel dat zichzelf
+  snijdt of terug omlaag loopt geeft `profileProblem()` (Nederlandse uitleg), in de build een `UserError`.
+  `smoothStroke()` maakt van een uit de vrije hand getekende lijn een profiel (gladheid = Gaussische
+  breedte + aantal punten). Het tekenpaneel staat in `designer/profileEditor.ts`.
+- **Max. overhang** (`maxOverhang`, 45–60°, standaard 45°) geldt voor alle gedraaide lampdelen
+  (`ctx.slope = slopeOf(graden)`). `leanLimit()` in `geom/lathe.ts` snijdt waar het steiler is een kegel
+  onder die hoek terug (alleen materiaal weg) en rondt de knik waar de kegel de vorm raakt af met een
+  kwadratische Bézier die aan beide kanten raakt (C1, de **druppelvorm**). `printable(…, { both: true })`
+  doet dat in beide richtingen: een dunne wand zonder opvulling, ook voor vase mode.
+- **Kap die weer dichtloopt** (`kap: 'bol' | 'eigen'`, `tools/lampSplit.ts`): `closingOf()` bepaalt of hij
+  steiler dan de max. overhang dichtloopt en waar hij het breedst is. `s{i}Split` kiest:
+  `druppel` (standaard, één stuk met kegels), `delen` (gedeeld op de breedste plek met
+  `printableSplit()`: elke helft printbaar in haar eigen richting, plafond- en randdeel; `jointSolids()`
+  maakt een kraag met groef en een klikrandje, speling `JOINT.clr`) of `support` (precieze vorm, met een
+  waarschuwing welke hoogtes support nodig hebben).
+
 ## 6. Git, GitHub en publiceren
 
 - Werk op een eigen branch en open een pull request naar `main`.
