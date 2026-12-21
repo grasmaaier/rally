@@ -165,7 +165,8 @@ describe('geribbelde ring', () => {
     expect(overlaps(res)).toEqual([]);
     const part = res.parts.find((q) => q.name === '2. Ribbelring (hol)')!;
     expect(part, res.parts.map((q) => q.name).join(', ')).toBeTruthy();
-    expect(part.estimate).toBe('vase');
+    expect(part.estimate).toBe('thin');
+    expect(part.slicer?.spiral?.bottom).toBe(0);
     expect(part.material).toBe('petg-translucent');
     const solid = solidOf(part);
     expect(solid.genus()).toBe(1);
@@ -187,7 +188,7 @@ describe('geribbelde ring', () => {
 
 describe('geribbelde koker (kap)', () => {
   it('uniform wall that follows the flutes, open at the rim, on a ceiling plate', async () => {
-    const res = await buildTool(M, tool, lamp('pendant', [{ shape: 'kap', kap: 'geribbeld', d: 150, h: 170, n: 26, var: 60, groove: 40, round: 90 }], { shadeWall: 1.2 }));
+    const res = await buildTool(M, tool, lamp('pendant', [{ shape: 'kap', kap: 'geribbeld', d: 150, h: 170, n: 26, var: 60, groove: 40, round: 90 }], { shadeWall: 1.2, kapPrint: 'gewoon' }));
     checkParts(res, 'koker');
     expect(overlaps(res)).toEqual([]);
     const part = res.parts.find((q) => q.name === '1. Kap')!;
