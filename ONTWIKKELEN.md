@@ -184,6 +184,25 @@ export const coasterTool: ToolDef = {
   maakt een kraag met groef en een klikrandje, speling `JOINT.clr`) of `support` (precieze vorm, met een
   waarschuwing welke hoogtes support nodig hebben).
 
+### Lampen: kappen in vase mode en slicer-instellingen in de 3MF
+
+- **Kap printen** (`kapPrint`): `spiraal` (standaard), `eenwand` of `gewoon`. Spiraal en één wand maken de
+  wand van de kap hoogstens `VASE.line` (1 mm, één lijn van een 0,4-nozzle); bij spiraal is het plafond
+  `VASE.ceil` (2 mm = 10 bodemlagen van 0,2 mm) met het gat voor de buis. `wallPlan()` in `tools/lamp.ts`
+  kiest per kap/laag: spiraal als elke doorsnede boven het plafond één buitenlus is (`oneLoop()`), anders één
+  wand in het dunne stuk (`thinZone()`: geen draad, klikrand, lamellenrand of centreerkegel), anders gewoon.
+  Strepen/raster/stippen/honingraat (dik en dun) printen altijd gewoon.
+- Een onderdeel geeft dat door als `PartOut.slicer`: `spiral: { bottom, line }` of `oneWall: [{ from, to, line }]`
+  (z in printcoördinaten; `runBuild` zet ze om naar het bed). Spiraaldelen krijgen in `arrange()` elk een eigen
+  plaat (Bambu Studio doet spiraalvaas alleen met één object per laag) en `estimate: 'thin'` (het model is de
+  geprinte wand: het gewicht is het volume).
+- **3MF**: `oneWall` wordt `Metadata/layer_config_ranges.xml` (hoogtebereik zoals Bambu Studio het schrijft en
+  leest, `bbs_3mf.cpp`: `<object id>` = volgorde van het eerste build-item, `<range min_z max_z>` met
+  `wall_loops`, `sparse_infill_density`, `top/bottom_shell_layers`, `outer_wall_line_width`, scarf-naad). Spiraalvaas
+  zelf (`spiral_mode`) is een plaat-/projectinstelling; Bambu Studio leest plaatinstellingen alleen uit eigen
+  projecten (met `project_settings.config`), dus de UI zegt per plaat dat je hem aanzet. We schrijven bewust
+  geen `model_settings.config`: dan opent Bambu Studio de file als project in plaats van als model.
+
 ## 6. Git, GitHub en publiceren
 
 - Werk op een eigen branch en open een pull request naar `main`.

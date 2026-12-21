@@ -243,7 +243,7 @@ export function toggleFlip(p: Params, slot: number): Params {
 // Which parameters belong to a selection
 
 const GLOBAL_KEYS: Record<Exclude<GlobalKind, 'layers'>, string[]> = {
-  lamp: ['lampType', 'texDepth', 'shadeWall', 'maxOverhang', 'shellPrint', 'shellWall'],
+  lamp: ['lampType', 'texDepth', 'kapPrint', 'shadeWall', 'maxOverhang', 'shellPrint', 'shellWall'],
   tube: ['connection', 'tubeD', 'threadPlay', 'tubeExtra', 'fitTest'],
   socket: ['socket', 'bulb27', 'bulb14', 'clearance', 'cover', 'fitSize', 'fitRingD', 'fitRingH', 'fitBodyD', 'fitTopD', 'fitTopH', 'fitH', 'cupColor'],
   closed: ['closed', 'closedShape', 'closedH', 'closedWall', 'closedDrop', 'closedOpen', 'centerBulb', 'seamPlay', 'vent'],
