@@ -117,9 +117,14 @@ export function cutSamples(s: LatheSample[], z: number): [LatheSample[], LatheSa
  * going up and needs no support. Returns one ascending list.
  */
 export function printableSplit(input: LatheSample[], pattern: LathePattern, minInner: number, zs: number, slope = 1, opts: PrintableOpts = {}): LatheSample[] {
-  const [lo, hi] = cutSamples(input, zs);
-  const a = printable(lo, pattern, minInner, slope, opts);
-  const b = mirrorSamples(printable(mirrorSamples(hi), pattern, minInner, slope, opts));
+  const halves = (src: LatheSample[]) => {
+    const [lo, hi] = cutSamples(src, zs);
+    return [printable(lo, pattern, minInner, slope, opts), mirrorSamples(printable(mirrorSamples(hi), pattern, minInner, slope, opts))];
+  };
+  let [a, b] = halves(input);
+  // flush at the cut: the wider half narrows to the other one at 45° (leaning in, so still printable)
+  const oJ = Math.min(a[a.length - 1].o, b[0].o);
+  if (Math.abs(a[a.length - 1].o - b[0].o) > 0.05) [a, b] = halves(input.map((q) => ({ ...q, o: Math.min(q.o, oJ + slope * Math.abs(q.z - zs)) })));
   // both halves end in the cut: one sample there, the wider outer and the narrower inner
   const joint = { ...a[a.length - 1], o: Math.max(a[a.length - 1].o, b[0].o), i: Math.min(a[a.length - 1].i, b[0].i) };
   return [...a.slice(0, -1), joint, ...b.slice(1)];

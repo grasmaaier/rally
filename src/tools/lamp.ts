@@ -336,7 +336,7 @@ const shapeLabel = (s: SegSpec) =>
 
 const SHORT: Record<string, string> = {
   bol: 'Bol', kussen: 'Kussen', cilinder: 'Cilinder', tol: 'Tol', diabolo: 'Diabolo', kegel: 'Kegel', koepel: 'Koepel', boog: 'Boog', trap: 'Ziggurat',
-  bloem: 'Bloemschijf', tandwiel: 'Tandwiel', schijf: 'Schijf', hals: 'Hals', stijlen: 'Stijlen', kap: 'Kap', lamel: 'Lamel', ribring: 'Ribbelring',
+  bloem: 'Bloemschijf', tandwiel: 'Tandwiel', schijf: 'Schijf', hals: 'Hals', stijlen: 'Stijlen', kap: 'Kap', lamel: 'Lamel', ribring: 'Ribbelring', eigen: 'Eigen profiel',
 };
 const shortName = (s: SegSpec) => SHORT[s.shape] ?? s.shape;
 
@@ -1529,7 +1529,7 @@ function build(p: Params, ctx: Parameters<ToolDef['build']>[1]): BuildOutput {
   // a kap that closes in again under the bulb, steeper than 45°: in two parts or with support
   if (kapPiece && !fluted && closingKap(kapPiece.spec!.kap)) {
     const spec = kapPiece.spec!;
-    const info = closingOf(kapRadius(spec, kapTopR(kapPiece, c)), kapPiece.h - kapPiece.ceil);
+    const info = closingOf(kapRadius(spec, kapTopR(kapPiece, c)), kapPiece.h - kapPiece.ceil, kapPiece.h);
     if (info.steep) {
       if (c.layered) throw new UserError(`${kapPiece.name}: een kap in lagen kan niet weer dichtlopen (de lagen passen er niet in). Neem één laag of een kap die naar de rand toe wijder wordt.`);
       if (closed) throw new UserError(`${kapPiece.name}: een kap die weer dichtloopt heeft al een opening onder de lamp: zet "Dichte lamp" uit.`);
@@ -2434,7 +2434,7 @@ function assembly(socket: Socket, base: boolean, cover: boolean, kap: boolean, c
 
 const slot = (
   i: number,
-  s: Partial<{ shape: string; kap: string; D: number; H: number; v: number; n: number; flip: boolean; tex: string; texN: number; color: string; mat: string; groove: number; round: number; scallop: number }>,
+  s: Partial<{ shape: string; kap: string; D: number; H: number; v: number; n: number; flip: boolean; tex: string; texN: number; color: string; mat: string; groove: number; round: number; scallop: number; prof: string; split: string }>,
 ): Partial<Params> => {
   const out: Partial<Params> = {};
   if (s.shape !== undefined) out[`s${i}Shape`] = s.shape;
@@ -2451,6 +2451,8 @@ const slot = (
   if (s.groove !== undefined) out[`s${i}Groove`] = s.groove;
   if (s.round !== undefined) out[`s${i}Round`] = s.round;
   if (s.scallop !== undefined) out[`s${i}Scallop`] = s.scallop;
+  if (s.prof !== undefined) out[`s${i}Prof`] = s.prof;
+  if (s.split !== undefined) out[`s${i}Split`] = s.split;
   return out;
 };
 const stack = (...slots: Parameters<typeof slot>[1][]): Partial<Params> => Object.assign({ count: slots.length }, ...slots.map((s, i) => slot(i + 1, s)));
@@ -2710,6 +2712,37 @@ const presets: Preset[] = [
         { shape: 'schijf', D: 120, H: 8, v: 30, color: ORANGE, mat: 'mat' },
         { shape: 'ribring', D: 230, H: 14, v: 35, n: 44, groove: 42, round: 90, color: W },
         { shape: 'kap', kap: 'cilinder', D: 170, H: 150, v: 0, color: W, mat: 'mat' },
+      ),
+    },
+  },
+  {
+    name: 'Bol kap om de lamp (hanglamp)',
+    values: {
+      lampType: 'pendant', socket: 'e27', bulb27: 'a60', capColor: SAGE, canopyColor: SAGE,
+      ...stack(
+        { shape: 'cilinder', D: 48, H: 30, v: 40, color: SAGE, mat: 'mat' },
+        { shape: 'kap', kap: 'bol', D: 240, H: 175, v: 25, tex: 'ribbels', texN: 72, color: W, split: 'delen' },
+      ),
+    },
+  },
+  {
+    name: 'Getekende kap met afgeschuinde hoeken (hanglamp)',
+    values: {
+      lampType: 'pendant', socket: 'e27', bulb27: 'a60', capColor: BLACK, canopyColor: BLACK,
+      ...stack(
+        { shape: 'eigen', D: 60, H: 40, color: BLACK, mat: 'mat', prof: 'g40_700-0k_1000-350a3_1000-700a3_560-1000k' },
+        { shape: 'kap', kap: 'eigen', D: 230, H: 170, color: W, prof: 'g40_560-0k_1000-230a10_1000-640a10_330-1000k', split: 'delen' },
+      ),
+    },
+  },
+  {
+    name: 'Getekende vazen (tafel)',
+    values: {
+      lampType: 'table', socket: 'e14', bulb14: 'g45', baseColor: TEAL,
+      ...stack(
+        { shape: 'kap', kap: 'kegel', D: 190, H: 100, v: 35, color: W },
+        { shape: 'eigen', D: 96, H: 90, color: TEAL, prof: 'g55_560-0_900-180_1000-420_760-760_520-1000' },
+        { shape: 'eigen', D: 120, H: 60, color: SAND, prof: 'g30_800-0k_1000-500f12_800-1000k' },
       ),
     },
   },

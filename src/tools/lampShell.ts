@@ -12,7 +12,7 @@ import { patternFor, ringFactor, shapeRadius, type SegSpec } from './lampParts';
 // way up without support — also as a single spiral wall in vase mode.
 
 /** Shapes that become shells; flat or non-round ones (bloem, tandwiel, schijf) and the neck stay solid. */
-export const SHELL_SHAPES = new Set(['bol', 'kussen', 'cilinder', 'tol', 'diabolo', 'kegel', 'koepel', 'boog', 'trap']);
+export const SHELL_SHAPES = new Set(['bol', 'kussen', 'cilinder', 'tol', 'diabolo', 'kegel', 'koepel', 'boog', 'trap', 'eigen']);
 
 const DZ = 0.25;
 /** Vertex budget per shell (outer + inner). */

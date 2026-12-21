@@ -9,7 +9,7 @@ import { COLOR_OPTIONS, KAP_OPTIONS, SHAPE_OPTIONS } from '../tools/lampParts';
 
 export const MAX_SEGMENTS = 8;
 /** Per-slot parameter suffixes: s{slot}{field}. */
-export const SLOT_FIELDS = ['Shape', 'Kap', 'D', 'H', 'Var', 'N', 'Flip', 'Tex', 'TexN', 'Groove', 'Round', 'Scallop', 'Color', 'Mat'] as const;
+export const SLOT_FIELDS = ['Shape', 'Kap', 'D', 'H', 'Var', 'N', 'Flip', 'Tex', 'TexN', 'Groove', 'Round', 'Scallop', 'Color', 'Mat', 'Prof', 'Split'] as const;
 export type SlotField = (typeof SLOT_FIELDS)[number];
 
 export const slotKey = (slot: number, field: SlotField) => `s${slot}${field}`;
@@ -80,7 +80,7 @@ export function selValid(s: Sel, p: Params): boolean {
 
 export const SHAPE_SHORT: Record<string, string> = {
   bol: 'Bol', kussen: 'Kussen', cilinder: 'Cilinder', tol: 'Tol', diabolo: 'Diabolo', kegel: 'Kegel', koepel: 'Koepel', boog: 'Boog', trap: 'Ziggurat',
-  bloem: 'Bloem', tandwiel: 'Tandwiel', schijf: 'Schijf', hals: 'Hals', stijlen: 'Stijlen', kap: 'Kap', lamel: 'Lamel', ribring: 'Ribbelring',
+  bloem: 'Bloem', tandwiel: 'Tandwiel', schijf: 'Schijf', hals: 'Hals', stijlen: 'Stijlen', kap: 'Kap', lamel: 'Lamel', ribring: 'Ribbelring', eigen: 'Eigen profiel',
 };
 
 export interface SegmentInfo {
@@ -171,6 +171,7 @@ export const SHAPE_DEFAULTS: Record<string, { D: number; H: number; Var: number;
   stijlen: { D: 80, H: 30, Var: 20, N: 3 },
   kap: { D: 220, H: 120, Var: 20, Kap: 'koepel' },
   lamel: { D: 200, H: 8, Var: 15 },
+  eigen: { D: 100, H: 80, Var: 0 },
 };
 
 export class DesignError extends Error {}

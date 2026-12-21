@@ -30,19 +30,34 @@ export interface ClosingInfo {
  * whether the part between the rim and the widest point closes in steeper
  * than 45°: printed ceiling-down that part would hang over.
  */
-export function closingOf(r: (z: number) => number, open: number, step = 0.5): ClosingInfo {
-  const n = Math.max(2, Math.ceil(open / step));
-  const zs = Array.from({ length: n + 1 }, (_, k) => (open * k) / n);
+export function closingOf(r: (z: number) => number, open: number, H = open, step = 0.5): ClosingInfo {
+  const n = Math.max(2, Math.ceil(H / step));
+  const zs = Array.from({ length: n + 1 }, (_, k) => (H * k) / n);
   const rs = zs.map(r);
-  let best = -Infinity;
+  const kOpen = zs.findIndex((z) => z >= open - 1e-9);
+  const last = kOpen < 0 ? n : kOpen;
+  // how wide each half can get at a cut without support: growing at most 45° from its bed
+  const up = [...rs];
+  for (let k = 1; k <= n; k++) up[k] = Math.min(up[k], up[k - 1] + (zs[k] - zs[k - 1]));
+  const down = [...rs];
+  for (let k = n - 1; k >= 0; k--) down[k] = Math.min(down[k], down[k + 1] + (zs[k + 1] - zs[k]));
+  const best = Math.max(...rs.slice(0, last + 1));
+  // cut where the wall is (nearly) widest and both halves reach furthest; the middle of a flat stretch
   let kw = 0;
-  for (let k = 0; k <= n; k++) if (rs[k] > best + 0.05) {
-    best = rs[k];
-    kw = k;
+  let score = -Infinity;
+  const near: number[] = [];
+  for (let k = 0; k <= last; k++) if (rs[k] >= best - 1) near.push(k);
+  const mid = near.length ? (zs[near[0]] + zs[near[near.length - 1]]) / 2 : 0;
+  for (const k of near) {
+    const v = Math.min(rs[k], up[k], down[k]) - 1e-3 * Math.abs(zs[k] - mid);
+    if (v > score) {
+      score = v;
+      kw = k;
+    }
   }
   let lo = Infinity;
   let hi = -Infinity;
-  const win = Math.max(1, Math.round(1 / (open / n)));
+  const win = Math.max(1, Math.round(1 / (H / n)));
   for (let k = 0; k + win <= kw; k++) {
     const slope = (rs[k + win] - rs[k]) / (zs[k + win] - zs[k]);
     if (slope > 1.05) {
@@ -94,12 +109,17 @@ export function jointSolids(M: ManifoldToplevel, s: LatheSample[], zs: number, s
   // into the wall, but never through it
   const wallIn = (z: number) => Math.max(iAt(z) + 0.05, Math.min(iAt(z) + ov, oAt(z) - 0.3));
   // band in the ceiling part: from the wall in to the collar, a 45° roof underneath
-  const hb = wallIn(zs) - (rc - T);
   const band: [number, number][] = [];
-  const nb = Math.max(2, Math.ceil(hb / 0.25));
-  for (let k = 0; k <= nb; k++) {
-    const z = zs - (hb * k) / nb;
-    band.push([wallIn(z), z]);
+  let z = zs;
+  while (true) {
+    const w = wallIn(z);
+    const roof = rc - T + (zs - z);
+    if (roof >= w || z <= 0) {
+      band.push([Math.max(roof, rc - T + 0.2), z]);
+      break;
+    }
+    band.push([w, z]);
+    z -= 0.25;
   }
   const zg = zs + 0.55 * L;
   const collar: [number, number][] = [
