@@ -180,6 +180,7 @@ export interface SegSpec {
 
 /** How a kap that closes in again (steeper than 45°) is printed. */
 export const SPLIT_OPTIONS = [
+  { value: 'druppel', label: 'Druppelvorm (zonder support)' },
   { value: 'delen', label: 'In 2 delen (zonder support)' },
   { value: 'support', label: 'In één stuk, met support' },
 ];

@@ -79,6 +79,8 @@ export interface GridOpts {
   split?: number;
   /** Rows printed with support: no 45° passes. */
   free?: (z: number) => boolean;
+  /** Thin shell: the outer wall also never closes in faster than `slope` (see `printable`). */
+  both?: boolean;
 }
 
 export function shadeGrid(samples: LatheSample[], f: ShadeField, minInner: number, slope = 1, opts: GridOpts = {}): ShadeGrid {
@@ -111,6 +113,11 @@ export function shadeGrid(samples: LatheSample[], f: ShadeField, minInner: numbe
   // outer: no outward lean beyond `slope`
   for (let k = 1; k < Math.min(K, cut + 1); k++) lean(k, k - 1);
   for (let k = K - 2; k >= cut; k--) lean(k, k + 1);
+  // a thin shell: never closing in faster either (per half when split)
+  if (opts.both) {
+    for (let k = Math.min(K, cut + 1) - 2; k >= 0; k--) lean(k, k + 1);
+    for (let k = cut + 1; k < K; k++) lean(k, k - 1);
+  }
   // inner: follows the outer wall at the pattern's thickness, square to the surface
   for (let k = 0; k < K; k++) {
     const r = rows[k];

@@ -3,7 +3,7 @@ import type { BuildOutput, InfoBlock, ParamDef, Params, PartOut, Preset, SceneIt
 import { UserError, bool, num, str } from '../core/types';
 import { fitsOn, usable } from '../core/printer';
 import { TAU, clamp, lerp, mul, rotX, rotZ, smoothstep, translation, type M4 } from '../geom/helpers';
-import { ROUND, latheInnerSegs, latheSolid, latheVolume, mirrorSamples, printable, printableSplit, sampleAt, sampleRange, simplifySamples, type LathePattern, type LatheSample } from '../geom/lathe';
+import { ROUND, latheInnerSegs, latheSolid, latheVolume, mirrorSamples, printable, printableSplit, slopeOf, sampleAt, sampleRange, simplifySamples, type LathePattern, type LatheSample } from '../geom/lathe';
 import {
   BORE_R, BULBS, COLOR_OPTIONS, CORE_R, COUNTED, KAP_OPTIONS, MAT_OPTIONS, POST_HOLE, RECESS, RECESS_HUB, SHAPE_OPTIONS, SOCKETS, SPACERS, SPIGOT, SPLIT_OPTIONS, TEXTURE_OPTIONS,
   bulbGlass, bulbOptions, closingKap, isFluted, kapRadius, usesProfile, patternFor, ringFactor, shapeRadius, type Bulb, type SegSpec, type Socket,
@@ -126,7 +126,12 @@ interface Closing {
   residual?: boolean;
   /** 'support': print heights that hang over. */
   zones?: [number, number][];
+  /** 'druppel' / 'delen': how much narrower the widest point became (0–1). */
+  trimmed?: number;
 }
+
+/** Blend width (mm) of the cut-back cones of a turned part (C1 teardrop): only on the decorative shapes. */
+const blendOf = (pc: Piece) => (pc.role === 'seg' || pc.role === 'kap' || pc.role === 'lamel' ? clamp(0.03 * pc.h, 1.5, 5) : 0);
 
 // ---------------------------------------------------------------------------
 // Parameters
@@ -180,9 +185,9 @@ function slotParams(i: number): ParamDef[] {
       help: 'Getekend met "Teken profiel" in de lampontwerper: punten (straal-hoogte in duizendsten), hoeken en gladheid.',
     },
     {
-      type: 'select', key: k('Split'), label: 'Kap die weer dichtloopt', options: SPLIT_OPTIONS, default: 'delen',
+      type: 'select', key: k('Split'), label: 'Kap die weer dichtloopt', options: SPLIT_OPTIONS, default: 'druppel',
       show: (p) => on(p) && sh(p) === 'kap' && closingKap(str(p, k('Kap'))),
-      help: 'Loopt de kap onder de lamp steiler dan 45° weer naar binnen, dan kan hij niet in één stuk zonder support. In 2 delen: gedeeld op de breedste plek, de delen klikken in elkaar. Met support: één stuk in de precieze vorm; Bambu Studio zet er support onder.',
+      help: 'Hangt de kap ergens steiler over dan Max. overhang (standaard 45°)? Druppelvorm: één stuk zonder support, waar het te steil is loopt hij als rechte kegel die vloeiend in de vorm overgaat (ook voor vase mode). In 2 delen: gedeeld op de breedste plek, de delen klikken in elkaar (meer van de bol blijft over). Met support: één stuk in de precieze vorm; Bambu Studio zet er support onder.',
     },
     { type: 'bool', key: k('Flip'), label: 'Ondersteboven', default: false, show: (p) => on(p) && !SPACERS.has(sh(p)) && sh(p) !== 'kap' && sh(p) !== 'lamel' && sh(p) !== 'ribring' },
     { type: 'select', key: k('Tex'), label: 'Textuur', options: TEXTURE_OPTIONS, default: 'glad', show: (p) => on(p) && sh(p) !== 'stijlen' && !fluted(p) },
@@ -260,6 +265,10 @@ const params: ParamDef[] = [
   { type: 'group', label: 'Afwerking' },
   { type: 'number', key: 'texDepth', label: 'Diepte textuur', min: 0.4, max: 4, step: 0.1, unit: 'mm', default: 1.4 },
   { type: 'number', key: 'shadeWall', label: 'Wand van kappen', min: 0.8, max: 3, step: 0.1, unit: 'mm', default: 1.2, help: '1–2 wandlussen wit PETG/PLA laten het licht mooi door.' },
+  {
+    type: 'number', key: 'maxOverhang', label: 'Max. overhang', min: 45, max: 60, step: 1, unit: '°', default: 45,
+    help: 'Hoe schuin een wand zonder support mag hangen (vanaf verticaal). Bollere vormen krijgen daaronder een rechte kegel die er vloeiend in overloopt (druppelvorm). 45° lukt altijd; in vase mode met dunne lagen (0,12–0,16 mm) lukt meestal 50–60°.',
+  },
   ...shellParams,
   { type: 'group', label: 'Hanglamp', show: pendant },
   { type: 'bool', key: 'cableCap', label: 'Kapje over moer en trekontlasting', default: true, show: (p) => pendant(p) && !isPrinted(p) },
@@ -314,7 +323,7 @@ function specOf(p: Params, i: number): SegSpec {
     round: clamp(Number.isFinite(num(p, k('Round'))) ? num(p, k('Round')) / 100 : 0.8, 0, 1),
     scallop: clamp(Number.isFinite(num(p, k('Scallop'))) ? num(p, k('Scallop')) : 0, 0, 200),
     prof: usesProfile({ shape: str(p, k('Shape')), kap: str(p, k('Kap')) }) ? checkedProfile(String(p[k('Prof')] ?? ''), i) : '',
-    split: str(p, k('Split')) === 'support' ? 'support' : 'delen',
+    split: (['druppel', 'delen', 'support'] as const).find((m) => m === str(p, k('Split'))) ?? 'druppel',
   };
 }
 
@@ -411,6 +420,8 @@ interface Ctx {
   closed: ClosedSetup | null;
   shellWall: number;
   shellVase: boolean;
+  /** Max. overhang as radius change per mm of height (1 = 45°). */
+  slope: number;
 }
 
 /** Wall budget of a layer for the profile (thickest wall plus the relief). */
@@ -634,7 +645,7 @@ function stackFinal(pc: Piece): LatheSample[] {
 function finish(pc: Piece, c: Ctx) {
   const s = stackSamples(pc, c);
   const pp = toPrint(s, pc.flipped, pc.zmin);
-  pc.final = pc.closing ? closingFinal(pc, pp) : printable(pp, pc.pattern, pc.minInner);
+  pc.final = pc.closing ? closingFinal(pc, pp, c) : printable(pp, pc.pattern, pc.minInner, c.slope, { blend: blendOf(pc) });
   const raw = Math.max(...s.map((q) => q.o));
   pc.shrunk = Math.max(...pc.final.map((q) => q.o)) / raw;
   if (pc.flute) {
@@ -649,10 +660,17 @@ function finish(pc: Piece, c: Ctx) {
  * the bed): cut at the widest point with each half printable on its own, or
  * the exact shape for printing with support (and where it hangs over).
  */
-function closingFinal(pc: Piece, pp: LatheSample[]): LatheSample[] {
+function closingFinal(pc: Piece, pp: LatheSample[], c: Ctx): LatheSample[] {
   const cl = pc.closing!;
   const top = pp[pp.length - 1].z;
   const open = (z: number) => z > pc.ceil + 0.5;
+  const thin = { both: true, blend: blendOf(pc) };
+  if (cl.mode === 'druppel') {
+    // one piece, a thin wall that never hangs over more than the max. angle either way (teardrop cones)
+    const out = printable(pp, pc.pattern, pc.minInner, c.slope, thin);
+    cl.trimmed = 1 - Math.max(...out.map((q) => q.o)) / Math.max(...pp.map((q) => q.o));
+    return out;
+  }
   if (cl.mode === 'delen') {
     // the cut stays clear of the ceiling, of the rim (post holes) and leaves room for the collar
     const lo = pc.ceil + 8;
@@ -660,17 +678,15 @@ function closingFinal(pc: Piece, pp: LatheSample[]): LatheSample[] {
     if (lo <= hi) {
       const zs = clamp(top - cl.zw, lo, hi);
       cl.zs = zs;
-      const out = printableSplit(pp, pc.pattern, pc.minInner, zs);
-      // an S-shaped profile: some cavity is still filled in, even in halves
-      const loose = printableSplit(pp, pc.pattern, pc.minInner, zs, 1, { roofs: false });
-      cl.residual = out.some((q, k) => open(q.z) && loose[k] && loose[k].i - q.i > 0.6);
+      const out = printableSplit(pp, pc.pattern, pc.minInner, zs, c.slope, thin);
+      cl.trimmed = 1 - Math.max(...out.map((q) => q.o)) / Math.max(...pp.map((q) => q.o));
       return out;
     }
     cl.mode = 'support';
     cl.zs = undefined;
   }
-  const out = printable(pp, pc.pattern, pc.minInner, 1, { free: open });
-  const plain = printable(pp, pc.pattern, pc.minInner);
+  const out = printable(pp, pc.pattern, pc.minInner, c.slope, { free: open });
+  const plain = printable(pp, pc.pattern, pc.minInner, c.slope);
   const zones: [number, number][] = [];
   for (let k = 0; k < out.length; k++) {
     const over = Math.abs(plain[k].o - out[k].o) > 0.3 || Math.abs(plain[k].i - out[k].i) > 0.3;
@@ -687,7 +703,7 @@ function closingFinal(pc: Piece, pp: LatheSample[]): LatheSample[] {
 function orientationCost(pc: Piece, c: Ctx, flipped: boolean) {
   const s = bodySamples(pc, c);
   const p = toPrint(s, flipped, 0);
-  const q = printable(p, pc.pattern, pc.minInner);
+  const q = printable(p, pc.pattern, pc.minInner, c.slope);
   let cost = 0;
   for (let k = 0; k < p.length - 1; k++) {
     const dz = p[k + 1].z - p[k].z;
@@ -736,7 +752,7 @@ function shadeUp(pc: Piece, c: Ctx, notes: string[]) {
   const f = layerField(spec, geo, pc.name);
   notes.push(...f.notes);
   const cl = pc.closing;
-  pc.grid = shadeGrid(s, f.field, pc.minInner, 1, cl ? (cl.zs !== undefined ? { split: cl.zs } : { free: (z) => z > pc.ceil + 0.5 }) : {});
+  pc.grid = shadeGrid(s, f.field, pc.minInner, c.slope, cl ? (cl.mode === 'druppel' ? { both: true } : cl.zs !== undefined ? { split: cl.zs, both: true } : { free: (z) => z > pc.ceil + 0.5 }) : {});
   const env = gridEnvelope(pc.grid);
   pc.final = env;
   const plain = (za: number, zb: number) => {
@@ -1034,7 +1050,7 @@ const postRadius = (s: SegSpec) => lerp(4, 10, s.v) / 2;
 function insertDiscs(all: Piece[], c: Ctx, extra: number, notes: string[]) {
   const s = c.tube!;
   const wall = c.shellWall;
-  for (const pc of all) if (pc.role === 'shell') pc.shell = shellProfile(shellSpec(pc), c.texDepth, wall, { inMin: s.shellIn, hubs: [] });
+  for (const pc of all) if (pc.role === 'shell') pc.shell = shellProfile(shellSpec(pc), c.texDepth, wall, { inMin: s.shellIn, hubs: [] }, c.slope);
   const isShell = (q: Piece | null) => !!q && q.role === 'shell';
   const rim = (q: Piece, f: 0 | 1) => q.shell!.rims[f];
   const tubeIdx = all.map((q, i) => (q.chain ? -1 : i)).filter((i) => i >= 0);
@@ -1102,7 +1118,7 @@ function insertDiscs(all: Piece[], c: Ctx, extra: number, notes: string[]) {
   // shells with room for the hubs
   for (const pc of all) {
     if (pc.role !== 'shell') continue;
-    pc.shell = shellProfile(shellSpec(pc), c.texDepth, wall, { inMin: s.shellIn, hubs: pc.hubs ?? [] });
+    pc.shell = shellProfile(shellSpec(pc), c.texDepth, wall, { inMin: s.shellIn, hubs: pc.hubs ?? [] }, c.slope);
     const grown = pc.shell.grown;
     for (const f of [0, 1] as const) {
       if (grown[f] > 1) notes.push(`${pc.name}: opening ${(f === 0) === c.pendant ? 'onder' : 'boven'} Ø${(2 * pc.shell.rims[f].ro).toFixed(0)} mm (ruimte voor de buis${pc.hubs?.some((h) => h.face === f) ? ' en de moer van de schijf' : ''}).`);
@@ -1300,7 +1316,9 @@ function build(p: Params, ctx: Parameters<ToolDef['build']>[1]): BuildOutput {
     closed,
     shellWall: shellVase ? Math.min(wallAsked, 1) : wallAsked,
     shellVase,
+    slope: slopeOf(Number.isFinite(num(p, 'maxOverhang')) ? clamp(num(p, 'maxOverhang'), 45, 60) : 45),
   };
+  const deg = Math.round((Math.atan(c.slope) * 180) / Math.PI);
 
   // world order bottom → top (segment 1 is the top one)
   const order = [...specs].reverse();
@@ -1529,11 +1547,11 @@ function build(p: Params, ctx: Parameters<ToolDef['build']>[1]): BuildOutput {
   // a kap that closes in again under the bulb, steeper than 45°: in two parts or with support
   if (kapPiece && !fluted && closingKap(kapPiece.spec!.kap)) {
     const spec = kapPiece.spec!;
-    const info = closingOf(kapRadius(spec, kapTopR(kapPiece, c)), kapPiece.h - kapPiece.ceil, kapPiece.h);
+    const info = closingOf(kapRadius(spec, kapTopR(kapPiece, c)), kapPiece.h - kapPiece.ceil, kapPiece.h, 0.5, c.slope);
     if (info.steep) {
       if (c.layered) throw new UserError(`${kapPiece.name}: een kap in lagen kan niet weer dichtlopen (de lagen passen er niet in). Neem één laag of een kap die naar de rand toe wijder wordt.`);
       if (closed) throw new UserError(`${kapPiece.name}: een kap die weer dichtloopt heeft al een opening onder de lamp: zet "Dichte lamp" uit.`);
-      kapPiece.closing = { mode: spec.split === 'support' ? 'support' : 'delen', zw: info.zw };
+      kapPiece.closing = { mode: (spec.split as ClosingMode | undefined) ?? 'druppel', zw: info.zw };
     }
   }
 
@@ -1677,7 +1695,7 @@ function build(p: Params, ctx: Parameters<ToolDef['build']>[1]): BuildOutput {
     kap2.pattern = kapPiece.pattern;
     kap2.flipped = !isPendant;
     kap2.z0 = isPendant ? seamZ - H2 : seamZ;
-    kap2.final = printable(raw, kap2.pattern, 1);
+    kap2.final = printable(raw, kap2.pattern, 1, c.slope);
     kap2.zmin = 0;
     kap2.zmax = H2;
     if (seam.depth + 15 > H2) throw new UserError(`${kap2.name}: minstens ${Math.ceil(seam.depth + 15)} mm hoog voor de schroefdraad in de naad.`);
@@ -1832,7 +1850,7 @@ function build(p: Params, ctx: Parameters<ToolDef['build']>[1]): BuildOutput {
       };
       const maxO = Math.max(...sh.o);
       checkFit(pc.name, 2 * maxO, sh.H);
-      if (sh.shrunk < 0.97) notes.push(`${pc.name}: zonder support kan de wand niet vlakker dan 45° lopen (in beide richtingen, voor een holle schaal), dus is hij Ø${(2 * maxO).toFixed(0)} mm geworden (i.p.v. Ø${pc.spec!.D.toFixed(0)}). Maak hem hoger voor de volle maat.`);
+      if (sh.shrunk < 0.97) notes.push(`${pc.name}: zonder support kan de wand niet vlakker dan ${deg}° lopen (in beide richtingen, voor een holle schaal), dus is hij Ø${(2 * maxO).toFixed(0)} mm geworden (i.p.v. Ø${pc.spec!.D.toFixed(0)}). Maak hem hoger voor de volle maat.`);
       const solid = pc.flute ? flutedShellSolid(M, pc.flute, c.shellWall, sh.H) : gridSolid(M, shellGrid(sh, pc.flipped, need));
       const idx = parts.length;
       parts.push({ name: `${pc.name} (hol)`, solid, color: pc.color, ...materialOf(pc), select: selectOf(pc), ...(c.shellVase ? { estimate: 'vase' as const } : {}) });
@@ -1917,10 +1935,15 @@ function build(p: Params, ctx: Parameters<ToolDef['build']>[1]): BuildOutput {
       });
       const rimOpen = 2 * sampleAt(pc.final, printH, 'i');
       tips.push(
-        `${pc.name}: loopt onder de lamp weer dicht, steiler dan 45°. Daarom is hij gedeeld op de breedste plek (Ø${(2 * maxO).toFixed(0)} mm, ${pc.closing.zw.toFixed(0)} mm boven de rand) in twee delen die elk zonder support printen: het deel met het plafond ligt met het plafond op het bed, het andere deel met de rand (Ø${rimOpen.toFixed(0)} mm) op het bed. Druk ze in elkaar: de kraag klikt achter een randje (speling ${String(JOINT.clr).replace('.', ',')} mm; zit hij te los, een paar druppels lijm).`,
+        `${pc.name}: loopt onder de lamp weer dicht, steiler dan ${deg}°. Daarom is hij gedeeld op de breedste plek (Ø${(2 * maxO).toFixed(0)} mm, ${pc.closing.zw.toFixed(0)} mm boven de rand) in twee delen die elk zonder support printen: het deel met het plafond ligt met het plafond op het bed, het andere deel met de rand (Ø${rimOpen.toFixed(0)} mm) op het bed. Druk ze in elkaar: de kraag klikt achter een randje (speling ${String(JOINT.clr).replace('.', ',')} mm; zit hij te los, een paar druppels lijm).`,
       );
-      if (pc.closing.residual) warnings.push(`${pc.name}: het profiel bolt meer dan eens uit. Ook in twee delen hangt een stuk over: daar wordt de wand dikker geprint (45°). Kies "In één stuk, met support" voor de precieze vorm, of maak de bochten minder steil.`);
+      if ((pc.closing.trimmed ?? 0) > 0.04) notes.push(`${pc.name}: ook in twee delen hangt de vorm hier en daar steiler dan ${deg}° over; daar loopt hij als rechte kegel (Ø${(2 * maxO).toFixed(0)} mm breed). Kies "In één stuk, met support" voor de precieze vorm.`);
       continue;
+    }
+    if (pc.closing?.mode === 'druppel') {
+      tips.push(
+        `${pc.name}: druppelvorm. Waar de kap steiler dan ${deg}° overhangt, loopt hij als rechte kegel die vloeiend in de bol overgaat, zodat hij in één stuk zonder support print (ook in vase mode: één wand, plafond op het bed).${(pc.closing.trimmed ?? 0) > 0.04 ? ` Hij is daardoor Ø${(2 * maxO).toFixed(0)} mm breed i.p.v. Ø${pc.spec!.D.toFixed(0)}: kies "In 2 delen" of "Met support" voor de volle bol, of zet Max. overhang hoger (vase mode haalt vaak 50–60°).` : ''}`,
+      );
     }
     if (pc.closing?.mode === 'support' && pc.closing.zones?.length) {
       const zones = pc.closing.zones.map(([a, b]) => `${a.toFixed(0)}–${b.toFixed(0)} mm`).join(' en ');
@@ -2721,7 +2744,7 @@ const presets: Preset[] = [
       lampType: 'pendant', socket: 'e27', bulb27: 'a60', capColor: SAGE, canopyColor: SAGE,
       ...stack(
         { shape: 'cilinder', D: 48, H: 30, v: 40, color: SAGE, mat: 'mat' },
-        { shape: 'kap', kap: 'bol', D: 240, H: 175, v: 25, tex: 'ribbels', texN: 72, color: W, split: 'delen' },
+        { shape: 'kap', kap: 'bol', D: 240, H: 175, v: 25, tex: 'ribbels', texN: 72, color: W, split: 'druppel' },
       ),
     },
   },

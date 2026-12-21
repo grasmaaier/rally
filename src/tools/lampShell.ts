@@ -1,6 +1,6 @@
 import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import { TAU, clamp, smoothstep } from '../geom/helpers';
-import { ROUND, sampleRange, simplifySamples, type LathePattern, type LatheSample } from '../geom/lathe';
+import { ROUND, leanLimit, sampleRange, simplifySamples, type LathePattern, type LatheSample } from '../geom/lathe';
 import { gridSolid, type ShadeGrid } from '../geom/shade';
 import { patternFor, ringFactor, shapeRadius, type SegSpec } from './lampParts';
 
@@ -49,6 +49,8 @@ export interface ShellProfile {
   rims: [{ ro: number; ri: number }, { ro: number; ri: number }];
   /** Rims made wider than the shape for the tube or a disc hub (mm). */
   grown: [number, number];
+  /** Max. overhang as radius change per mm (1 = 45°). */
+  slope: number;
 }
 
 /** Largest relative slope of the pattern around (|dr/dθ| / r), one-sided. */
@@ -63,12 +65,6 @@ function patternSlope(p: LathePattern) {
   return m;
 }
 
-/** 1-Lipschitz upper limit: no point more than 45° (`slope`) above any other (both directions). */
-function limitBoth(v: number[], zs: number[], slope = 1) {
-  for (let k = 1; k < v.length; k++) v[k] = Math.min(v[k], v[k - 1] + slope * (zs[k] - zs[k - 1]));
-  for (let k = v.length - 2; k >= 0; k--) v[k] = Math.min(v[k], v[k + 1] + slope * (zs[k + 1] - zs[k]));
-}
-
 /** 1-Lipschitz lower limit (spreads a floor at 45°). */
 function spreadFloor(v: number[], zs: number[], slope = 1) {
   for (let k = 1; k < v.length; k++) v[k] = Math.max(v[k], v[k - 1] - slope * (zs[k] - zs[k - 1]));
@@ -80,16 +76,21 @@ function spreadFloor(v: number[], zs: number[], slope = 1) {
  * shape is narrowed where it would lean more than 45°, and widened where the
  * tube or a disc hub needs room inside (the rims grow, never the middle).
  */
-export function shellProfile(spec: SegSpec, texDepth: number, wall: number, needs: ShellNeeds): ShellProfile {
+export function shellProfile(spec: SegSpec, texDepth: number, wall: number, needs: ShellNeeds, slope = 1): ShellProfile {
   const H = spec.H;
   const R = spec.D / 2;
   const raw = shapeRadius(spec);
   const ring = ringFactor(spec, texDepth, R);
   const pattern = spec.tex === 'plisse' || spec.tex === 'ribbels' ? patternFor({ ...spec, shape: 'cilinder' }, texDepth) : { ...ROUND, segs: Math.round(clamp((TAU * R) / 1.4, 96, 360)) };
   const zs = sampleRange(0, H, DZ, () => ({ o: 0, i: 0, tex: 0, wall: 0 })).map((q) => q.z);
-  const o = zs.map((z) => raw(spec.flip ? H - z : z) * ring(z));
-  const designed = Math.max(...o);
-  limitBoth(o, zs);
+  const designed = Math.max(...zs.map((z) => raw(spec.flip ? H - z : z) * ring(z)));
+  // teardrop: cones at the max. angle where it hangs over (either way up), run tangentially into the shape
+  const o = leanLimit(
+    zs.map((z) => raw(spec.flip ? H - z : z) * ring(z)),
+    zs,
+    slope,
+    { both: true, blend: clamp(0.03 * H, 1.5, 5) },
+  );
   // room inside: tube everywhere, disc hubs near the rims (with the wall square to a 45° face and the pattern's valleys)
   const sec = Math.min(3, Math.sqrt(2 + patternSlope(pattern) ** 2));
   const fmin = pattern.min;
@@ -102,7 +103,7 @@ export function shellProfile(spec: SegSpec, texDepth: number, wall: number, need
     }
     return (need + wall * sec + margin) / fmin;
   });
-  spreadFloor(floor, zs);
+  spreadFloor(floor, zs, slope);
   const before = [o[0], o[o.length - 1]];
   for (let k = 0; k < o.length; k++) o[k] = Math.max(o[k], floor[k]);
   // the vertical texture fades out at the rims, so the discs close a round rim
@@ -120,6 +121,7 @@ export function shellProfile(spec: SegSpec, texDepth: number, wall: number, need
     shrunk: Math.max(...o) / designed,
     rims: [rim(0), rim(o.length - 1)],
     grown: [o[0] - before[0], o[o.length - 1] - before[1]],
+    slope,
   };
 }
 
@@ -235,12 +237,13 @@ export function shellGrid(p: ShellProfile, flipped: boolean, needIn: (z: number)
     for (let j = 0; j < segs; j++) o[k * segs + j] = e * (1 - t * (1 - fac[j]));
   }
   // every column within 45° both ways (the fading texture adds a little slope)
+  const m = p.slope;
   for (let k = 1; k < K; k++) {
-    const st = pz[k] - pz[k - 1];
+    const st = m * (pz[k] - pz[k - 1]);
     for (let j = 0; j < segs; j++) o[k * segs + j] = Math.min(o[k * segs + j], o[(k - 1) * segs + j] + st);
   }
   for (let k = K - 2; k >= 0; k--) {
-    const st = pz[k + 1] - pz[k];
+    const st = m * (pz[k + 1] - pz[k]);
     for (let j = 0; j < segs; j++) o[k * segs + j] = Math.min(o[k * segs + j], o[(k + 1) * segs + j] + st);
   }
   // the wall square to the pleats (steepest side around), then offset along the axis exactly
@@ -262,7 +265,7 @@ export function shellGrid(p: ShellProfile, flipped: boolean, needIn: (z: number)
   }
   // cavity roofs: in print orientation the inner wall never narrows faster than 45° going up
   for (let k = K - 2; k >= 0; k--) {
-    const st = pz[k + 1] - pz[k];
+    const st = m * (pz[k + 1] - pz[k]);
     for (let j = 0; j < segs; j++) inn[k * segs + j] = Math.min(inn[k * segs + j], inn[(k + 1) * segs + j] + st);
   }
   for (let at = 0; at < inn.length; at++) inn[at] = Math.min(inn[at], o[at] - 0.3);

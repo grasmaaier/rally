@@ -13,7 +13,7 @@ import { sampleAt, type LatheSample } from '../geom/lathe';
 //   slides into the lower part and clicks behind a bead.
 // - 'support': one piece in the exact shape; Bambu Studio adds supports.
 
-export type ClosingMode = 'delen' | 'support';
+export type ClosingMode = 'druppel' | 'delen' | 'support';
 
 /** Click joint (mm): collar thickness, length, radial play, groove depth, bead height into the groove, overlap into the wall. */
 export const JOINT = { T: 1.6, L: 7, clr: 0.15, groove: 0.6, bead: 0.35, ov: 0.4 };
@@ -30,7 +30,7 @@ export interface ClosingInfo {
  * whether the part between the rim and the widest point closes in steeper
  * than 45°: printed ceiling-down that part would hang over.
  */
-export function closingOf(r: (z: number) => number, open: number, H = open, step = 0.5): ClosingInfo {
+export function closingOf(r: (z: number) => number, open: number, H = open, step = 0.5, m = 1): ClosingInfo {
   const n = Math.max(2, Math.ceil(H / step));
   const zs = Array.from({ length: n + 1 }, (_, k) => (H * k) / n);
   const rs = zs.map(r);
@@ -38,9 +38,9 @@ export function closingOf(r: (z: number) => number, open: number, H = open, step
   const last = kOpen < 0 ? n : kOpen;
   // how wide each half can get at a cut without support: growing at most 45° from its bed
   const up = [...rs];
-  for (let k = 1; k <= n; k++) up[k] = Math.min(up[k], up[k - 1] + (zs[k] - zs[k - 1]));
+  for (let k = 1; k <= n; k++) up[k] = Math.min(up[k], up[k - 1] + m * (zs[k] - zs[k - 1]));
   const down = [...rs];
-  for (let k = n - 1; k >= 0; k--) down[k] = Math.min(down[k], down[k + 1] + (zs[k + 1] - zs[k]));
+  for (let k = n - 1; k >= 0; k--) down[k] = Math.min(down[k], down[k + 1] + m * (zs[k + 1] - zs[k]));
   const best = Math.max(...rs.slice(0, last + 1));
   // cut where the wall is (nearly) widest and both halves reach furthest; the middle of a flat stretch
   let kw = 0;
@@ -60,7 +60,7 @@ export function closingOf(r: (z: number) => number, open: number, H = open, step
   const win = Math.max(1, Math.round(1 / (H / n)));
   for (let k = 0; k + win <= kw; k++) {
     const slope = (rs[k + win] - rs[k]) / (zs[k + win] - zs[k]);
-    if (slope > 1.05) {
+    if (slope > 1.05 * m) {
       lo = Math.min(lo, zs[k]);
       hi = Math.max(hi, zs[k + win]);
     }

@@ -54,13 +54,89 @@ export interface PrintableOpts {
   free?: (z: number) => boolean;
   /** Cavity roofs (default true); off to see how much a profile would be filled in. */
   roofs?: boolean;
+  /**
+   * Also limit how fast the outer wall closes in going up (cut back from
+   * above, no cavity fill): a thin shell that prints as one wall (vase mode).
+   */
+  both?: boolean;
+  /** Round the cut-back cones into the shape over about this many mm (C1, see `leanLimit`). */
+  blend?: number;
+}
+
+/** Max. overhang (degrees from vertical) as a slope: radius change per mm of height. */
+export const slopeOf = (deg: number) => Math.tan((clamp(deg, 10, 75) * Math.PI) / 180);
+
+/**
+ * Limit a radius profile so it never grows faster than `slope` per mm going
+ * up (and with `both`, never shrinks faster either): where it would, a cone
+ * at exactly that angle is cut back from the foot (or the opening), the
+ * "teardrop" underside of a ball. Only material is removed. With `blend`
+ * (mm), the kink where such a cone meets the shape again is rounded with a
+ * Gaussian of that width taken from below (min with the cut profile), so the
+ * cone runs tangentially into the curve; averaging keeps the slope bound,
+ * and a final pass makes it exact. `lim(k, prev)` may give a tighter limit
+ * (patterns), `free(k)` skips a sample.
+ */
+export function leanLimit(
+  raw: ArrayLike<number>,
+  zs: ArrayLike<number>,
+  slope: number,
+  opts: { both?: boolean; blend?: number; free?: (k: number) => boolean; lim?: (k: number, from: number, v: number[]) => number } = {},
+): number[] {
+  const n = raw.length;
+  const v = Array.from(raw);
+  const free = opts.free ?? (() => false);
+  const lim = opts.lim ?? ((k: number, from: number, w: number[]) => w[from] + slope * Math.abs(zs[k] - zs[from]));
+  const pass = () => {
+    for (let k = 1; k < n; k++) if (!free(k)) v[k] = Math.min(v[k], lim(k, k - 1, v));
+    if (opts.both) for (let k = n - 2; k >= 0; k--) if (!free(k)) v[k] = Math.min(v[k], lim(k, k + 1, v));
+  };
+  pass();
+  const sig = opts.blend ?? 0;
+  if (sig <= 0 || n < 3) return v;
+  // where the cut acted, widened by the blend width
+  const cut: number[] = [];
+  for (let k = 0; k < n; k++) if (raw[k] - v[k] > 0.02) cut.push(zs[k]);
+  if (!cut.length) return v;
+  const reach = 3 * sig;
+  let c = 0;
+  const near = (z: number) => {
+    while (c < cut.length - 1 && cut[c + 1] <= z) c++;
+    let d = Math.abs(z - cut[c]);
+    if (c + 1 < cut.length) d = Math.min(d, Math.abs(cut[c + 1] - z));
+    return d;
+  };
+  const out = [...v];
+  let a = 0;
+  for (let k = 0; k < n; k++) {
+    const d = near(zs[k]);
+    if (d > reach) continue;
+    while (zs[k] - zs[a] > reach) a++;
+    let sw = 0;
+    let sv = 0;
+    for (let j = a; j < n && zs[j] - zs[k] <= reach; j++) {
+      const dzj = (Math.min(n - 1, j + 1) > j ? zs[j + 1] - zs[j] : 0) + (j > 0 ? zs[j] - zs[j - 1] : 0);
+      const w = Math.exp(-((zs[j] - zs[k]) ** 2) / (2 * sig * sig)) * Math.max(dzj, 1e-6);
+      sw += w;
+      sv += w * v[j];
+    }
+    const sm = Math.min(v[k], sv / sw);
+    // fade back to the cut profile at the edge of the zone
+    const t = clamp((reach - d) / sig, 0, 1);
+    out[k] = v[k] + (sm - v[k]) * t;
+  }
+  for (let k = 0; k < n; k++) v[k] = out[k];
+  pass();
+  return v;
 }
 
 /**
  * Make a profile (in print orientation, z up from the bed) print without
  * support:
  * - the outer wall never leans out more than `slope` (1 = 45°): faster
- *   growth is cut back to a 45° cone (spheres get a conical underside, steps a chamfer);
+ *   growth is cut back to a cone at that angle (spheres get a conical,
+ *   teardrop underside, steps a chamfer); with `both` it never closes in
+ *   faster either, with `blend` the cones run tangentially into the shape;
  * - a cavity never narrows faster than `slope` going up: its roof becomes a
  *   45° cone (material is only added, so walls never get thinner);
  * - the inner surface keeps `wall` from the pattern's deepest point, and is
@@ -73,12 +149,22 @@ export function printable(input: LatheSample[], pattern: LathePattern, minInner:
   const f = s.map((q) => 1 - q.tex * (1 - pattern.min));
   // room for the bore and the wall, even in the pattern's valleys
   for (let k = 0; k < n; k++) s[k].o = Math.max(s[k].o, (minInner + s[k].wall + 0.5) / f[k]);
-  // outer: limit the outward lean, at the peaks and in the valleys (the pattern may fade in)
-  for (let k = 1; k < n; k++) {
-    if (free(s[k].z)) continue;
-    const step = slope * (s[k].z - s[k - 1].z);
-    s[k].o = Math.min(s[k].o, s[k - 1].o + step, (s[k - 1].o * f[k - 1] + step) / f[k]);
-  }
+  // outer: limit the lean, at the peaks and in the valleys (the pattern may fade in)
+  const o = leanLimit(
+    s.map((q) => q.o),
+    s.map((q) => q.z),
+    slope,
+    {
+      both: opts.both,
+      blend: opts.blend,
+      free: (k) => free(s[k].z),
+      lim: (k, from, v) => {
+        const step = slope * Math.abs(s[k].z - s[from].z);
+        return Math.min(v[from] + step, (v[from] * f[from] + step) / f[k]);
+      },
+    },
+  );
+  for (let k = 0; k < n; k++) s[k].o = o[k];
   // inner: at least `wall` inside the valleys, measured square to a leaning wall
   for (let k = 0; k < n; k++) {
     const sec = clamp(Math.sqrt(1 + slopeAt(s, k) ** 2), 1, 2);
