@@ -3015,6 +3015,8 @@ input[type='range'].thin:focus-visible::-webkit-slider-thumb {
 .pp-svg .ghost { fill: none; stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 2 3; opacity: 0.7; }
 .pp-svg .fill { fill: color-mix(in srgb, var(--select) 10%, transparent); stroke: none; }
 .pp-svg .curve { fill: none; stroke: var(--select); stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
+.pp-svg .printed { fill: none; stroke: #e8590c; stroke-width: 2; stroke-dasharray: 6 4; pointer-events: none; }
+.pp-svg .plbl { font-size: 11px; font-weight: 700; fill: #e8590c; pointer-events: none; }
 .pp-svg .live { fill: none; stroke: var(--text); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; opacity: 0.75; }
 .pp-svg .pt { fill: var(--surface); stroke: var(--select); stroke-width: 2; cursor: grab; }
 .pp-svg .pt.end { fill: var(--select); }

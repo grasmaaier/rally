@@ -11,6 +11,7 @@ import {
   MAX_POINTS, climb, decodeProfile, encodeProfile, normalize, profileCurve, profileFromRadius, profileProblem, smoothStroke,
   type Corner, type CornerKind, type Profile, type Vec,
 } from '../geom/profile';
+import { leanLimit, slopeOf } from '../geom/lathe';
 import { BULBS, CORE_R, SOCKETS, bulbGlass, kapRadius, shapeRadius, usesProfile, type SegSpec } from '../tools/lampParts';
 import { escapeHtml } from './controls';
 import { kapTopR } from './handles';
@@ -371,6 +372,7 @@ export class ProfileEditor {
       parts.push(`<polygon class="fill" points="${a.map(f1).join(' ')} ${line} ${b.map(f1).join(' ')}"/>`);
       parts.push(`<polyline class="curve" points="${line}"/>`);
     }
+    parts.push(this.printedZones(curve, s, p));
     if (this.live && this.live.length > 1) parts.push(`<polyline class="live" points="${this.live.map(([r, y]) => this.px(r, this.toWorld(y)).map(f1).join(' ')).join(' ')}"/>`);
     // dimensions
     const top = Math.max(...curve.map((q) => this.toWorld(q[1])), s.H);
@@ -391,6 +393,49 @@ export class ProfileEditor {
     });
     this.svg.innerHTML = parts.join('');
     this.renderChrome();
+  }
+
+  /**
+   * Where the drawn curve hangs over more than Max. overhang, the build cuts
+   * a cone at that angle that runs smoothly into the shape (the same
+   * `leanLimit` as the build): drawn dashed, with the angle.
+   */
+  private printedZones(curve: Vec[], s: ReturnType<ProfileEditor['spec']>, p: Params): string {
+    if (curve.length < 2) return '';
+    if (s.isKap && String(p[slotKey(this.slot, 'Split')] ?? 'druppel') === 'support') return '';
+    const deg = clamp(Number(p.maxOverhang) || 45, 45, 60);
+    const y0 = curve[0][1];
+    const y1 = curve[curve.length - 1][1];
+    if (y1 - y0 < 1) return '';
+    const n = Math.min(1200, Math.ceil((y1 - y0) / 0.5));
+    const ys = Array.from({ length: n + 1 }, (_, k) => y0 + ((y1 - y0) * k) / n);
+    let j = 0;
+    const rs = ys.map((y) => {
+      while (j < curve.length - 2 && curve[j + 1][1] < y) j++;
+      const [ra, ya] = curve[j];
+      const [rb, yb] = curve[j + 1];
+      return yb > ya ? ra + ((rb - ra) * (y - ya)) / (yb - ya) : Math.max(ra, rb);
+    });
+    const lim = leanLimit(rs, ys, slopeOf(deg), { both: true, blend: clamp(0.03 * (y1 - y0), 1.5, 5) });
+    const out: string[] = [];
+    let k = 0;
+    while (k <= n) {
+      if (rs[k] - lim[k] < 0.3) {
+        k++;
+        continue;
+      }
+      let e = k;
+      while (e < n && rs[e + 1] - lim[e + 1] >= 0.05) e++;
+      let a = k;
+      while (a > 0 && rs[a - 1] - lim[a - 1] >= 0.05) a--;
+      const line = lim.slice(a, e + 1).map((r, i) => this.px(r, this.toWorld(ys[a + i])).map(f1).join(' ')).join(' ');
+      out.push(`<polyline class="printed" points="${line}"/>`);
+      const m = (a + e) >> 1;
+      const [x, y] = this.px(lim[m], this.toWorld(ys[m]));
+      out.push(`<text class="plbl" x="${f1(Math.min(x + 6, this.view.w - 70))}" y="${f1(y + 4)}">${deg}° geprint</text>`);
+      k = e + 1;
+    }
+    return out.join('');
   }
 
   private curveOf(pts: WorldPt[]): Vec[] {
